@@ -1,0 +1,35 @@
+[project]
+name = "nimbusdesk-support-agent"
+version = "0.1.0"
+description = "RAG support agent with durable memory, tools, and evaluation harness"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi==0.115.12",
+    "uvicorn[standard]==0.34.2",
+    "httpx==0.28.1",
+    "psycopg[binary,pool]==3.2.9",
+    "openai==1.82.0",
+    "qdrant-client[fastembed]==1.14.2",
+    "pydantic-settings==2.9.1",
+    "opentelemetry-api==1.33.1",
+    "opentelemetry-sdk==1.33.1",
+    "opentelemetry-exporter-otlp-proto-grpc==1.33.1",
+    "python-dotenv==1.1.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==8.3.5",
+    "pytest-asyncio==0.26.0",
+    "ruff==0.11.11",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"

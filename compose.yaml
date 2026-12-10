@@ -1,0 +1,87 @@
+services:
+  postgres:
+    image: postgres:17.5
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-nimbus}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-nimbus}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nimbus} -d ${POSTGRES_DB:-nimbus}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  qdrant:
+    image: qdrant/qdrant:v1.14.1
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/6333'"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.70.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "127.0.0.1:16687:16686"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:14269/"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  domain-api:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-nimbus}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-nimbus}
+      SIMULATE_LOST_WRITE_ONCE: ${SIMULATE_LOST_WRITE_ONCE:-false}
+      ENABLE_TEST_FAULTS: ${ENABLE_TEST_FAULTS:-true}
+    command: ["python", "-m", "uvicorn", "nimbusdesk.domain:app", "--host", "0.0.0.0", "--port", "8081", "--workers", "1"]
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  agent:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-nimbus}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-nimbus}
+      QDRANT_URL: http://qdrant:6333
+      DOMAIN_API_URL: http://domain-api:8081
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
+      AGENT_CONFIG: ${AGENT_CONFIG:-baseline}
+      FASTEMBED_CACHE_PATH: /tmp/fastembed_cache
+      EMBEDDINGS_OFFLINE: "true"
+      SIMULATE_LLM_MODE: ${SIMULATE_LLM_MODE:-off}
+      ENABLE_TEST_FAULTS: ${ENABLE_TEST_FAULTS:-true}
+    volumes:
+      - ${FASTEMBED_CACHE_DIR:-/tmp/fastembed_cache}:/tmp/fastembed_cache
+      - ./reports:/app/reports
+    ports:
+      - "127.0.0.1:8088:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      domain-api:
+        condition: service_healthy
+      jaeger:
+        condition: service_started
+
+volumes:
+  postgres_data:
+  qdrant_data:

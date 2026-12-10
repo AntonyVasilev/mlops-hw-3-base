@@ -1,0 +1,11 @@
+{
+  "config": "baseline",
+  "expected_config_version": "baseline-v2",
+  "cases_per_attempt": 1,
+  "attempts": 1,
+  "full_scenario_successes": 0,
+  "full_scenario_total": 1,
+  "success_rate": 0.0,
+  "results_file": "reports/artifacts/eval-baseline-20261210T070431Z.json",
+  "note": "String matching is a screening rubric, not a substitute for human semantic review."
+}

@@ -1,0 +1,29 @@
+[
+  {
+    "case_id": "eval-09",
+    "attempt": 1,
+    "config": "baseline",
+    "steps": [
+      {
+        "operation": "message",
+        "answer": "",
+        "request_id": "3ce14658-fe7c-42ed-be94-071d7c9ce5e5",
+        "config_version": "baseline-v2",
+        "trace_status": "failed",
+        "retrieved_documents": [],
+        "tools": [],
+        "stream_error": {
+          "code": "dependency_error",
+          "message": "RateLimitError"
+        },
+        "missing_facts": [
+          "open"
+        ],
+        "required_tools_missing": [
+          "get_ticket"
+        ]
+      }
+    ],
+    "success": false
+  }
+]

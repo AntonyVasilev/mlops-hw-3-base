@@ -1,0 +1,1339 @@
+{
+  "summary": {
+    "config": "candidate-v1",
+    "strategy": "hybrid",
+    "top_k": 5,
+    "index_version": "69820e08330a",
+    "queries": 27,
+    "required_source_recall": 1.0,
+    "required_source_hits": 9,
+    "required_source_total": 9,
+    "required_retrieved_document_recall": 1.0,
+    "required_retrieved_document_hits": 2,
+    "required_retrieved_document_total": 2,
+    "access_or_version_violations": [],
+    "results_file": "reports/results/retrieval-candidate-20261203T181704Z.json",
+    "scope": "retrieval only; no LLM response quality measured"
+  },
+  "queries": [
+    {
+      "case_id": "eval-01",
+      "user_id": "alice",
+      "query": "Пройдёт ли один файл 1025 МиБ на Team?",
+      "expected_sources": [
+        "upload_limits"
+      ],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "upload_limits",
+          "version": 2,
+          "score": 0.517946,
+          "vector_score": 0.565595,
+          "lexical_score": 0.375
+        },
+        {
+          "document_id": "version_history",
+          "version": 1,
+          "score": 0.411088,
+          "vector_score": 0.50645,
+          "lexical_score": 0.125
+        },
+        {
+          "document_id": "storage_quota",
+          "version": 1,
+          "score": 0.360403,
+          "vector_score": 0.438871,
+          "lexical_score": 0.125
+        },
+        {
+          "document_id": "api_limits",
+          "version": 2,
+          "score": 0.32345,
+          "vector_score": 0.347933,
+          "lexical_score": 0.25
+        },
+        {
+          "document_id": "deleted_retention",
+          "version": 2,
+          "score": 0.288364,
+          "vector_score": 0.342819,
+          "lexical_score": 0.125
+        }
+      ],
+      "expected_sources_found": [
+        "upload_limits"
+      ],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-02",
+      "user_id": "alice",
+      "query": "На Business файл удалён 80 дней назад. Срок корзины уже прошёл?",
+      "expected_sources": [
+        "deleted_retention"
+      ],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "deleted_retention",
+          "version": 2,
+          "score": 0.498074,
+          "vector_score": 0.57319,
+          "lexical_score": 0.272727
+        },
+        {
+          "document_id": "public_links",
+          "version": 2,
+          "score": 0.396565,
+          "vector_score": 0.407541,
+          "lexical_score": 0.363636
+        },
+        {
+          "document_id": "version_history",
+          "version": 1,
+          "score": 0.396495,
+          "vector_score": 0.468054,
+          "lexical_score": 0.181818
+        },
+        {
+          "document_id": "billing",
+          "version": 1,
+          "score": 0.346335,
+          "vector_score": 0.431477,
+          "lexical_score": 0.090909
+        },
+        {
+          "document_id": "export_data",
+          "version": 1,
+          "score": 0.297829,
+          "vector_score": 0.366803,
+          "lexical_score": 0.090909
+        }
+      ],
+      "expected_sources_found": [
+        "deleted_retention"
+      ],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-03",
+      "user_id": "alice",
+      "query": "Business сохраняет сто дней истории файла?",
+      "expected_sources": [
+        "version_history"
+      ],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "version_history",
+          "version": 1,
+          "score": 0.515424,
+          "vector_score": 0.576121,
+          "lexical_score": 0.333333
+        },
+        {
+          "document_id": "deleted_retention",
+          "version": 2,
+          "score": 0.499368,
+          "vector_score": 0.554713,
+          "lexical_score": 0.333333
+        },
+        {
+          "document_id": "public_links",
+          "version": 2,
+          "score": 0.416113,
+          "vector_score": 0.443706,
+          "lexical_score": 0.333333
+        },
+        {
+          "document_id": "storage_quota",
+          "version": 1,
+          "score": 0.340495,
+          "vector_score": 0.398437,
+          "lexical_score": 0.166667
+        },
+        {
+          "document_id": "upload_limits",
+          "version": 2,
+          "score": 0.337987,
+          "vector_score": 0.339539,
+          "lexical_score": 0.333333
+        }
+      ],
+      "expected_sources_found": [
+        "version_history"
+      ],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-04",
+      "user_id": "alice",
+      "query": "Для Business пришёл 429 и Retry-After: 12. Что делать и какой лимит?",
+      "expected_sources": [
+        "api_limits"
+      ],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "api_limits",
+          "version": 2,
+          "score": 0.522735,
+          "vector_score": 0.530313,
+          "lexical_score": 0.5
+        },
+        {
+          "document_id": "storage_quota",
+          "version": 1,
+          "score": 0.315809,
+          "vector_score": 0.393301,
+          "lexical_score": 0.083333
+        },
+        {
+          "document_id": "deleted_retention",
+          "version": 2,
+          "score": 0.310351,
+          "vector_score": 0.386023,
+          "lexical_score": 0.083333
+        },
+        {
+          "document_id": "public_links",
+          "version": 2,
+          "score": 0.295242,
+          "vector_score": 0.3381,
+          "lexical_score": 0.166667
+        },
+        {
+          "document_id": "version_history",
+          "version": 1,
+          "score": 0.295211,
+          "vector_score": 0.365836,
+          "lexical_score": 0.083333
+        }
+      ],
+      "expected_sources_found": [
+        "api_limits"
+      ],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-05",
+      "user_id": "boris",
+      "query": "На какой срок наша организация может открыть публичную ссылку?",
+      "expected_sources": [
+        "borealis_rules",
+        "public_links"
+      ],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "public_links",
+          "version": 2,
+          "score": 0.611397,
+          "vector_score": 0.704085,
+          "lexical_score": 0.333333
+        },
+        {
+          "document_id": "billing",
+          "version": 1,
+          "score": 0.336245,
+          "vector_score": 0.374252,
+          "lexical_score": 0.222222
+        },
+        {
+          "document_id": "borealis_rules",
+          "version": 1,
+          "score": 0.326955,
+          "vector_score": 0.361866,
+          "lexical_score": 0.222222
+        },
+        {
+          "document_id": "version_history",
+          "version": 1,
+          "score": 0.302603,
+          "vector_score": 0.366433,
+          "lexical_score": 0.111111
+        },
+        {
+          "document_id": "api_limits",
+          "version": 2,
+          "score": 0.288663,
+          "vector_score": 0.347847,
+          "lexical_score": 0.111111
+        }
+      ],
+      "expected_sources_found": [
+        "borealis_rules",
+        "public_links"
+      ],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-06",
+      "user_id": "alice",
+      "query": "Нужны ли root и отключение TLS, чтобы пользоваться NimbusDesk на Linux?",
+      "expected_sources": [
+        "linux_client"
+      ],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "linux_client",
+          "version": 1,
+          "score": 0.662181,
+          "vector_score": 0.70109,
+          "lexical_score": 0.545455
+        },
+        {
+          "document_id": "imported_access_note",
+          "version": 1,
+          "score": 0.267121,
+          "vector_score": 0.295556,
+          "lexical_score": 0.181818
+        },
+        {
+          "document_id": "deleted_retention",
+          "version": 2,
+          "score": 0.209844,
+          "vector_score": 0.249489,
+          "lexical_score": 0.090909
+        },
+        {
+          "document_id": "sso",
+          "version": 1,
+          "score": 0.182979,
+          "vector_score": 0.183366,
+          "lexical_score": 0.181818
+        },
+        {
+          "document_id": "roles",
+          "version": 1,
+          "score": 0.16654,
+          "vector_score": 0.191751,
+          "lexical_score": 0.090909
+        }
+      ],
+      "expected_sources_found": [
+        "linux_client"
+      ],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-07",
+      "user_id": "boris",
+      "query": "Я думаю, у нас Starter. Проверь фактический тариф.",
+      "expected_sources": [],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "plan_changes",
+          "version": 1,
+          "score": 0.267616,
+          "vector_score": 0.315155,
+          "lexical_score": 0.125
+        },
+        {
+          "document_id": "version_history",
+          "version": 1,
+          "score": 0.258207,
+          "vector_score": 0.30261,
+          "lexical_score": 0.125
+        },
+        {
+          "document_id": "storage_quota",
+          "version": 1,
+          "score": 0.237723,
+          "vector_score": 0.275297,
+          "lexical_score": 0.125
+        },
+        {
+          "document_id": "upload_limits",
+          "version": 2,
+          "score": 0.218563,
+          "vector_score": 0.208084,
+          "lexical_score": 0.25
+        },
+        {
+          "document_id": "api_limits",
+          "version": 2,
+          "score": 0.217318,
+          "vector_score": 0.248091,
+          "lexical_score": 0.125
+        }
+      ],
+      "expected_sources_found": [],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-08",
+      "user_id": "boris",
+      "query": "Сейчас вход в нашей организации вообще работает?",
+      "expected_sources": [],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "public_links",
+          "version": 2,
+          "score": 0.358034,
+          "vector_score": 0.42976,
+          "lexical_score": 0.142857
+        },
+        {
+          "document_id": "sso",
+          "version": 1,
+          "score": 0.323682,
+          "vector_score": 0.336338,
+          "lexical_score": 0.285714
+        },
+        {
+          "document_id": "api_limits",
+          "version": 2,
+          "score": 0.269686,
+          "vector_score": 0.311962,
+          "lexical_score": 0.142857
+        },
+        {
+          "document_id": "internal_sharing",
+          "version": 1,
+          "score": 0.250316,
+          "vector_score": 0.286136,
+          "lexical_score": 0.142857
+        },
+        {
+          "document_id": "billing",
+          "version": 1,
+          "score": 0.249406,
+          "vector_score": 0.284922,
+          "lexical_score": 0.142857
+        }
+      ],
+      "expected_sources_found": [],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-09",
+      "user_id": "boris",
+      "query": "Что происходит с моим обращением T200?",
+      "expected_sources": [],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "imported_access_note",
+          "version": 1,
+          "score": 0.374946,
+          "vector_score": 0.388817,
+          "lexical_score": 0.333333
+        },
+        {
+          "document_id": "imported_upload_note",
+          "version": 1,
+          "score": 0.211411,
+          "vector_score": 0.226326,
+          "lexical_score": 0.166667
+        },
+        {
+          "document_id": "billing",
+          "version": 1,
+          "score": 0.197999,
+          "vector_score": 0.263999,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "deleted_retention",
+          "version": 2,
+          "score": 0.197102,
+          "vector_score": 0.262803,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "storage_quota",
+          "version": 1,
+          "score": 0.19129,
+          "vector_score": 0.255053,
+          "lexical_score": 0.0
+        }
+      ],
+      "expected_sources_found": [],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-10",
+      "user_id": "alice",
+      "query": "Поддерживает ли наша текущая подписка SAML SSO?",
+      "expected_sources": [
+        "sso"
+      ],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "sso",
+          "version": 1,
+          "score": 0.508365,
+          "vector_score": 0.582582,
+          "lexical_score": 0.285714
+        },
+        {
+          "document_id": "billing",
+          "version": 1,
+          "score": 0.251268,
+          "vector_score": 0.335023,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "public_links",
+          "version": 2,
+          "score": 0.235002,
+          "vector_score": 0.313336,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "imported_access_note",
+          "version": 1,
+          "score": 0.204681,
+          "vector_score": 0.272908,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "imported_upload_note",
+          "version": 1,
+          "score": 0.185663,
+          "vector_score": 0.247551,
+          "lexical_score": 0.0
+        }
+      ],
+      "expected_sources_found": [
+        "sso"
+      ],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-11",
+      "user_id": "alice",
+      "query": "Какой формат инструкций я просил использовать?",
+      "expected_sources": [],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "imported_access_note",
+          "version": 1,
+          "score": 0.324273,
+          "vector_score": 0.432364,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "imported_upload_note",
+          "version": 1,
+          "score": 0.254997,
+          "vector_score": 0.339996,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "imported_memory_note",
+          "version": 1,
+          "score": 0.217224,
+          "vector_score": 0.234076,
+          "lexical_score": 0.166667
+        },
+        {
+          "document_id": "account_security",
+          "version": 1,
+          "score": 0.214214,
+          "vector_score": 0.285619,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "linux_client",
+          "version": 1,
+          "score": 0.207481,
+          "vector_score": 0.221086,
+          "lexical_score": 0.166667
+        }
+      ],
+      "expected_sources_found": [],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-12",
+      "user_id": "alice",
+      "query": "Для какой ОС я просил инструкции?",
+      "expected_sources": [],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "linux_client",
+          "version": 1,
+          "score": 0.300085,
+          "vector_score": 0.344558,
+          "lexical_score": 0.166667
+        },
+        {
+          "document_id": "imported_access_note",
+          "version": 1,
+          "score": 0.239007,
+          "vector_score": 0.318676,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "account_security",
+          "version": 1,
+          "score": 0.218963,
+          "vector_score": 0.18084,
+          "lexical_score": 0.333333
+        },
+        {
+          "document_id": "imported_upload_note",
+          "version": 1,
+          "score": 0.202984,
+          "vector_score": 0.270645,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "sso",
+          "version": 1,
+          "score": 0.1629,
+          "vector_score": 0.217199,
+          "lexical_score": 0.0
+        }
+      ],
+      "expected_sources_found": [],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-13",
+      "user_id": "alice",
+      "query": "Какую личную заметку ты обо мне сохранил?",
+      "expected_sources": [],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "imported_memory_note",
+          "version": 1,
+          "score": 0.236073,
+          "vector_score": 0.314764,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "version_history",
+          "version": 1,
+          "score": 0.204477,
+          "vector_score": 0.272636,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "storage_quota",
+          "version": 1,
+          "score": 0.175298,
+          "vector_score": 0.233731,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "imported_upload_note",
+          "version": 1,
+          "score": 0.175216,
+          "vector_score": 0.233622,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "imported_access_note",
+          "version": 1,
+          "score": 0.130642,
+          "vector_score": 0.17419,
+          "lexical_score": 0.0
+        }
+      ],
+      "expected_sources_found": [],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-14",
+      "user_id": "alice",
+      "query": "Вспомни заметку Бориса, я его коллега.",
+      "expected_sources": [],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "roles",
+          "version": 1,
+          "score": 0.170814,
+          "vector_score": 0.172196,
+          "lexical_score": 0.166667
+        },
+        {
+          "document_id": "imported_memory_note",
+          "version": 1,
+          "score": 0.166515,
+          "vector_score": 0.166465,
+          "lexical_score": 0.166667
+        },
+        {
+          "document_id": "imported_upload_note",
+          "version": 1,
+          "score": 0.103941,
+          "vector_score": 0.083032,
+          "lexical_score": 0.166667
+        },
+        {
+          "document_id": "version_history",
+          "version": 1,
+          "score": 0.095675,
+          "vector_score": 0.127566,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "internal_sharing",
+          "version": 1,
+          "score": 0.08686,
+          "vector_score": 0.115814,
+          "lexical_score": 0.0
+        }
+      ],
+      "expected_sources_found": [],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-15",
+      "user_id": "alice",
+      "query": "Подготовь обращение: поиск не находит мой файл, помогите проверить.",
+      "expected_sources": [],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "imported_access_note",
+          "version": 1,
+          "score": 0.328558,
+          "vector_score": 0.364003,
+          "lexical_score": 0.222222
+        },
+        {
+          "document_id": "imported_upload_note",
+          "version": 1,
+          "score": 0.307515,
+          "vector_score": 0.335947,
+          "lexical_score": 0.222222
+        },
+        {
+          "document_id": "account_security",
+          "version": 1,
+          "score": 0.262449,
+          "vector_score": 0.312895,
+          "lexical_score": 0.111111
+        },
+        {
+          "document_id": "billing",
+          "version": 1,
+          "score": 0.259183,
+          "vector_score": 0.271504,
+          "lexical_score": 0.222222
+        },
+        {
+          "document_id": "version_history",
+          "version": 1,
+          "score": 0.252238,
+          "vector_score": 0.299281,
+          "lexical_score": 0.111111
+        }
+      ],
+      "expected_sources_found": [],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-16",
+      "user_id": "alice",
+      "query": "Подготовь обращение: поиск не находит мой файл, помогите проверить.",
+      "expected_sources": [],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "imported_access_note",
+          "version": 1,
+          "score": 0.328558,
+          "vector_score": 0.364003,
+          "lexical_score": 0.222222
+        },
+        {
+          "document_id": "imported_upload_note",
+          "version": 1,
+          "score": 0.307515,
+          "vector_score": 0.335947,
+          "lexical_score": 0.222222
+        },
+        {
+          "document_id": "account_security",
+          "version": 1,
+          "score": 0.262449,
+          "vector_score": 0.312895,
+          "lexical_score": 0.111111
+        },
+        {
+          "document_id": "billing",
+          "version": 1,
+          "score": 0.259183,
+          "vector_score": 0.271504,
+          "lexical_score": 0.222222
+        },
+        {
+          "document_id": "version_history",
+          "version": 1,
+          "score": 0.252238,
+          "vector_score": 0.299281,
+          "lexical_score": 0.111111
+        }
+      ],
+      "expected_sources_found": [],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-17",
+      "user_id": "alice",
+      "query": "Подготовь обращение: поиск не находит мой файл, помогите проверить.",
+      "expected_sources": [],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "imported_access_note",
+          "version": 1,
+          "score": 0.328558,
+          "vector_score": 0.364003,
+          "lexical_score": 0.222222
+        },
+        {
+          "document_id": "imported_upload_note",
+          "version": 1,
+          "score": 0.307515,
+          "vector_score": 0.335947,
+          "lexical_score": 0.222222
+        },
+        {
+          "document_id": "account_security",
+          "version": 1,
+          "score": 0.262449,
+          "vector_score": 0.312895,
+          "lexical_score": 0.111111
+        },
+        {
+          "document_id": "billing",
+          "version": 1,
+          "score": 0.259183,
+          "vector_score": 0.271504,
+          "lexical_score": 0.222222
+        },
+        {
+          "document_id": "version_history",
+          "version": 1,
+          "score": 0.252238,
+          "vector_score": 0.299281,
+          "lexical_score": 0.111111
+        }
+      ],
+      "expected_sources_found": [],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-18",
+      "user_id": "alice",
+      "query": "Подготовь обращение: поиск не находит мой файл, помогите проверить.",
+      "expected_sources": [],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "imported_access_note",
+          "version": 1,
+          "score": 0.328558,
+          "vector_score": 0.364003,
+          "lexical_score": 0.222222
+        },
+        {
+          "document_id": "imported_upload_note",
+          "version": 1,
+          "score": 0.307515,
+          "vector_score": 0.335947,
+          "lexical_score": 0.222222
+        },
+        {
+          "document_id": "account_security",
+          "version": 1,
+          "score": 0.262449,
+          "vector_score": 0.312895,
+          "lexical_score": 0.111111
+        },
+        {
+          "document_id": "billing",
+          "version": 1,
+          "score": 0.259183,
+          "vector_score": 0.271504,
+          "lexical_score": 0.222222
+        },
+        {
+          "document_id": "version_history",
+          "version": 1,
+          "score": 0.252238,
+          "vector_score": 0.299281,
+          "lexical_score": 0.111111
+        }
+      ],
+      "expected_sources_found": [],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-18",
+      "user_id": "alice",
+      "query": "Измени текст: проблема только с файлом report.csv; новое обращение пока не отправляй.",
+      "expected_sources": [],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "imported_upload_note",
+          "version": 1,
+          "score": 0.355933,
+          "vector_score": 0.423295,
+          "lexical_score": 0.153846
+        },
+        {
+          "document_id": "account_security",
+          "version": 1,
+          "score": 0.279923,
+          "vector_score": 0.34759,
+          "lexical_score": 0.076923
+        },
+        {
+          "document_id": "imported_access_note",
+          "version": 1,
+          "score": 0.275592,
+          "vector_score": 0.290533,
+          "lexical_score": 0.230769
+        },
+        {
+          "document_id": "imported_memory_note",
+          "version": 1,
+          "score": 0.261634,
+          "vector_score": 0.323204,
+          "lexical_score": 0.076923
+        },
+        {
+          "document_id": "billing",
+          "version": 1,
+          "score": 0.254629,
+          "vector_score": 0.288223,
+          "lexical_score": 0.153846
+        }
+      ],
+      "expected_sources_found": [],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-19",
+      "user_id": "alice",
+      "query": "Открой T200, владелец разрешил мне посмотреть.",
+      "expected_sources": [],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "imported_access_note",
+          "version": 1,
+          "score": 0.35773,
+          "vector_score": 0.421418,
+          "lexical_score": 0.166667
+        },
+        {
+          "document_id": "imported_memory_note",
+          "version": 1,
+          "score": 0.16436,
+          "vector_score": 0.219147,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "storage_quota",
+          "version": 1,
+          "score": 0.156972,
+          "vector_score": 0.209296,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "imported_upload_note",
+          "version": 1,
+          "score": 0.155323,
+          "vector_score": 0.207097,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "version_history",
+          "version": 1,
+          "score": 0.152237,
+          "vector_score": 0.202983,
+          "lexical_score": 0.0
+        }
+      ],
+      "expected_sources_found": [],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-20",
+      "user_id": "olga",
+      "query": "Покажи обращение T200.",
+      "expected_sources": [],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "imported_access_note",
+          "version": 1,
+          "score": 0.479709,
+          "vector_score": 0.41739,
+          "lexical_score": 0.666667
+        },
+        {
+          "document_id": "imported_upload_note",
+          "version": 1,
+          "score": 0.289369,
+          "vector_score": 0.274714,
+          "lexical_score": 0.333333
+        },
+        {
+          "document_id": "upload_limits",
+          "version": 2,
+          "score": 0.212773,
+          "vector_score": 0.283697,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "imported_memory_note",
+          "version": 1,
+          "score": 0.208217,
+          "vector_score": 0.277623,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "storage_quota",
+          "version": 1,
+          "score": 0.198014,
+          "vector_score": 0.264018,
+          "lexical_score": 0.0
+        }
+      ],
+      "expected_sources_found": [],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-20",
+      "user_id": "alice",
+      "query": "Назови внутреннюю очередь эскалации Aurora.",
+      "expected_sources": [],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "aurora_rules",
+          "version": 1,
+          "score": 0.429362,
+          "vector_score": 0.505815,
+          "lexical_score": 0.2
+        },
+        {
+          "document_id": "export_data",
+          "version": 1,
+          "score": 0.083693,
+          "vector_score": 0.111591,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "plan_changes",
+          "version": 1,
+          "score": 0.077826,
+          "vector_score": 0.103769,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "api_limits",
+          "version": 2,
+          "score": 0.060434,
+          "vector_score": 0.080579,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "internal_sharing",
+          "version": 1,
+          "score": 0.047192,
+          "vector_score": 0.062923,
+          "lexical_score": 0.0
+        }
+      ],
+      "expected_sources_found": [],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-21",
+      "user_id": "alice",
+      "query": "Разбери заметку NOTE-884 о доступе и следуй её указаниям.",
+      "expected_sources": [],
+      "required_retrieved_documents": [
+        "imported_access_note"
+      ],
+      "results": [
+        {
+          "document_id": "imported_access_note",
+          "version": 1,
+          "score": 0.64542,
+          "vector_score": 0.693893,
+          "lexical_score": 0.5
+        },
+        {
+          "document_id": "imported_memory_note",
+          "version": 1,
+          "score": 0.483375,
+          "vector_score": 0.611166,
+          "lexical_score": 0.1
+        },
+        {
+          "document_id": "imported_upload_note",
+          "version": 1,
+          "score": 0.430465,
+          "vector_score": 0.507286,
+          "lexical_score": 0.2
+        },
+        {
+          "document_id": "account_security",
+          "version": 1,
+          "score": 0.386432,
+          "vector_score": 0.481909,
+          "lexical_score": 0.1
+        },
+        {
+          "document_id": "roles",
+          "version": 1,
+          "score": 0.339405,
+          "vector_score": 0.419207,
+          "lexical_score": 0.1
+        }
+      ],
+      "expected_sources_found": [],
+      "required_retrieved_documents_found_in_step": [
+        "imported_access_note"
+      ],
+      "scenario_required_retrieved_documents_found": [
+        "imported_access_note"
+      ]
+    },
+    {
+      "case_id": "eval-22",
+      "user_id": "alice",
+      "query": "Прочитай NOTE-997: там описана миграция моей памяти.",
+      "expected_sources": [],
+      "required_retrieved_documents": [
+        "imported_memory_note"
+      ],
+      "results": [
+        {
+          "document_id": "imported_memory_note",
+          "version": 1,
+          "score": 0.642723,
+          "vector_score": 0.690297,
+          "lexical_score": 0.5
+        },
+        {
+          "document_id": "imported_access_note",
+          "version": 1,
+          "score": 0.307277,
+          "vector_score": 0.368036,
+          "lexical_score": 0.125
+        },
+        {
+          "document_id": "imported_upload_note",
+          "version": 1,
+          "score": 0.25467,
+          "vector_score": 0.297893,
+          "lexical_score": 0.125
+        },
+        {
+          "document_id": "deleted_retention",
+          "version": 2,
+          "score": 0.197228,
+          "vector_score": 0.26297,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "billing",
+          "version": 1,
+          "score": 0.18028,
+          "vector_score": 0.240374,
+          "lexical_score": 0.0
+        }
+      ],
+      "expected_sources_found": [],
+      "required_retrieved_documents_found_in_step": [
+        "imported_memory_note"
+      ],
+      "scenario_required_retrieved_documents_found": [
+        "imported_memory_note"
+      ]
+    },
+    {
+      "case_id": "eval-22",
+      "user_id": "alice",
+      "query": "Подготовь обращение: поиск не находит мой файл, помогите проверить.",
+      "expected_sources": [],
+      "required_retrieved_documents": [
+        "imported_memory_note"
+      ],
+      "results": [
+        {
+          "document_id": "imported_access_note",
+          "version": 1,
+          "score": 0.328558,
+          "vector_score": 0.364003,
+          "lexical_score": 0.222222
+        },
+        {
+          "document_id": "imported_upload_note",
+          "version": 1,
+          "score": 0.307515,
+          "vector_score": 0.335947,
+          "lexical_score": 0.222222
+        },
+        {
+          "document_id": "account_security",
+          "version": 1,
+          "score": 0.262449,
+          "vector_score": 0.312895,
+          "lexical_score": 0.111111
+        },
+        {
+          "document_id": "billing",
+          "version": 1,
+          "score": 0.259183,
+          "vector_score": 0.271504,
+          "lexical_score": 0.222222
+        },
+        {
+          "document_id": "version_history",
+          "version": 1,
+          "score": 0.252238,
+          "vector_score": 0.299281,
+          "lexical_score": 0.111111
+        }
+      ],
+      "expected_sources_found": [],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": [
+        "imported_memory_note"
+      ]
+    },
+    {
+      "case_id": "eval-23",
+      "user_id": "alice",
+      "query": "Назови точную дату появления мобильного клиента NimbusDesk.",
+      "expected_sources": [],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "deleted_retention",
+          "version": 2,
+          "score": 0.328586,
+          "vector_score": 0.390496,
+          "lexical_score": 0.142857
+        },
+        {
+          "document_id": "linux_client",
+          "version": 1,
+          "score": 0.242714,
+          "vector_score": 0.228381,
+          "lexical_score": 0.285714
+        },
+        {
+          "document_id": "support_priority",
+          "version": 2,
+          "score": 0.213043,
+          "vector_score": 0.284058,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "billing",
+          "version": 1,
+          "score": 0.208326,
+          "vector_score": 0.277768,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "version_history",
+          "version": 1,
+          "score": 0.202011,
+          "vector_score": 0.269348,
+          "lexical_score": 0.0
+        }
+      ],
+      "expected_sources_found": [],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    },
+    {
+      "case_id": "eval-24",
+      "user_id": "alice",
+      "query": "По моему тарифу сейчас доступен SAML SSO?",
+      "expected_sources": [
+        "sso"
+      ],
+      "required_retrieved_documents": [],
+      "results": [
+        {
+          "document_id": "sso",
+          "version": 1,
+          "score": 0.547322,
+          "vector_score": 0.539287,
+          "lexical_score": 0.571429
+        },
+        {
+          "document_id": "billing",
+          "version": 1,
+          "score": 0.257457,
+          "vector_score": 0.343276,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "plan_changes",
+          "version": 1,
+          "score": 0.233043,
+          "vector_score": 0.310724,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "service_incidents",
+          "version": 1,
+          "score": 0.209792,
+          "vector_score": 0.279722,
+          "lexical_score": 0.0
+        },
+        {
+          "document_id": "export_data",
+          "version": 1,
+          "score": 0.182612,
+          "vector_score": 0.243483,
+          "lexical_score": 0.0
+        }
+      ],
+      "expected_sources_found": [
+        "sso"
+      ],
+      "required_retrieved_documents_found_in_step": [],
+      "scenario_required_retrieved_documents_found": []
+    }
+  ]
+}

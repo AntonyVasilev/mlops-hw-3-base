@@ -1,24 +1,29 @@
 import asyncio
 import hashlib
+import hmac
 import json
 import logging
 import os
-import time
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Annotated
 
+import anyio
 import httpx
-import psycopg
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
+from opentelemetry import trace as otel
 from pydantic import BaseModel, Field
 
 from nimbusdesk import db
 from nimbusdesk.agent import format_events, run_agent
+from nimbusdesk.concurrency import run_sync
 from nimbusdesk.domain import seed_domain
+from nimbusdesk.domain_client import DomainAPI
 from nimbusdesk.memory import get_user_memory
 from nimbusdesk.observability import configure_telemetry, get_tracer
+from nimbusdesk.reproducibility import digest, runtime_manifest
+from nimbusdesk.proposals import confirmation_token, payload_fingerprint, token_hash
 from nimbusdesk.settings import (
     AUTH_TOKENS,
     CONFIG_PATH,
@@ -34,7 +39,6 @@ from nimbusdesk.settings import (
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("nimbusdesk")
 conversation_locks: dict[str, asyncio.Lock] = {}
-proposal_locks: dict[str, asyncio.Lock] = {}
 run_semaphore: asyncio.Semaphore | None = None
 
 
@@ -65,10 +69,6 @@ class MemoryRequest(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
 
 
-class MemoryUpdateRequest(MemoryRequest):
-    memory_id: str
-
-
 class ConfirmRequest(BaseModel):
     confirmation_token: str = Field(min_length=24, max_length=256)
 
@@ -92,7 +92,7 @@ def _event(name: str, data: dict) -> str:
 def _run_for_key(user: dict, conversation_id: str, key: str):
     with db.connection() as conn:
         return conn.execute(
-            """SELECT request_id,request_hash,status,response_text,config_version
+            """SELECT request_id,request_hash,status,response_text,config_version,trace
                FROM request_runs
                WHERE user_id=%s AND conversation_id=%s AND idempotency_key=%s""",
             (user["user_id"], conversation_id, key),
@@ -122,7 +122,6 @@ async def health():
             dependencies[service] = "ok"
         except httpx.HTTPError:
             dependencies[service] = "unavailable"
-    dependencies["llm"] = await _llm_health()
     required_ok = all(
         dependencies.get(key) == "ok" for key in ("postgres", "qdrant", "domain_api", "jaeger")
     )
@@ -132,24 +131,51 @@ async def health():
     return body
 
 
-async def _llm_health():
-    if not LLM_API_KEY:
-        return {"status": "not_configured"}
-    try:
-        async with httpx.AsyncClient(timeout=5) as client:
-            response = await client.get(
-                f"{LLM_BASE_URL.rstrip('/')}/models",
-                headers={"Authorization": f"Bearer {LLM_API_KEY}"},
-            )
-            response.raise_for_status()
-        return {"status": "available"}
-    except httpx.HTTPError as exc:
-        return {"status": "unavailable", "reason": type(exc).__name__}
+@app.get("/health/runtime")
+def runtime():
+    return runtime_manifest(load_config(CONFIG_PATH))
 
 
 @app.get("/health/llm")
-async def llm_health():
-    return await _llm_health()
+async def llm_health(probe: bool = False):
+    config = load_config(CONFIG_PATH)
+    model = config["model"]
+    result = {"model": model, "backend": os.getenv("LLM_BACKEND", "provider")}
+    if not LLM_API_KEY:
+        return {**result, "catalog": "not_configured", "generation": "not_configured"}
+    async with httpx.AsyncClient(
+        base_url=LLM_BASE_URL.rstrip("/") + "/", timeout=10,
+        headers={"Authorization": f"Bearer {LLM_API_KEY}"},
+    ) as client:
+        try:
+            response = await client.get("models")
+            response.raise_for_status()
+            entry = next((row for row in response.json()["data"] if row["id"] == model), None)
+            result["catalog"] = "listed" if entry else "not_listed"
+            if entry:
+                result["pricing_per_token"] = entry.get("pricing")
+                result["context_length"] = entry.get("context_length")
+        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            result["catalog"] = "unavailable"
+            result["catalog_http_status"] = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+
+        result["generation"] = "not_requested"
+        if probe:
+            try:
+                response = await client.post("chat/completions", json={
+                    "model": model, "messages": [{"role": "user", "content": "Reply with OK."}],
+                    "max_tokens": 8, "temperature": 0, "stream": False,
+                })
+                response.raise_for_status()
+                result["generation"] = (
+                    "available" if (response.json()["choices"][0]["message"].get("content") or "").strip()
+                    else "empty"
+                )
+            except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError) as exc:
+                status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                result["generation"] = "quota_exhausted" if status == 429 else "unavailable"
+                result["generation_http_status"] = status
+    return result
 
 
 @app.post("/v1/conversations", status_code=201)
@@ -165,193 +191,249 @@ async def create_conversation(body: ConversationRequest, user: dict = Depends(cu
 @app.get("/v1/conversations/{conversation_id}/messages")
 async def conversation_messages(conversation_id: str, user: dict = Depends(current_user)):
     try:
-        await asyncio.to_thread(db.create_conversation, conversation_id, user)
+        messages = await asyncio.to_thread(db.get_history, conversation_id, 100, owner=user)
     except PermissionError as exc:
         raise HTTPException(status_code=404, detail="Conversation not found") from exc
-    messages = await asyncio.to_thread(db.get_history, conversation_id, 100)
     return {"messages": messages}
+
+
+class ChatStreamResponse(StreamingResponse):
+    async def stream_response(self, send):
+        try:
+            await super().stream_response(send)
+        finally:
+            # A disconnect can cancel ASGI send while the generator is suspended at yield.
+            with anyio.CancelScope(shield=True):
+                await self.body_iterator.aclose()
+
+
+def _confirmation(row: dict, user: dict) -> dict:
+    proposal_id = str(row["proposal_id"])
+    return {
+        "proposal_id": proposal_id,
+        "confirmation_token": confirmation_token(
+            DOMAIN_API_TOKEN, proposal_id, user, row["payload_hash"],
+        ),
+    }
+
+
+def _replay_confirmations(run: dict, user: dict) -> list[dict]:
+    legacy_ids = [
+        event["proposal_id"] for event in run["trace"]
+        if event.get("type") == "proposal" and event.get("proposal_id")
+    ]
+    with db.connection() as conn:
+        rows = conn.execute(
+            """SELECT proposal_id,payload_hash FROM proposals
+               WHERE user_id=%s AND tenant_id=%s AND status IN ('pending','confirmed','created')
+                 AND (request_id=%s OR (request_id IS NULL AND proposal_id::text=ANY(%s)))""",
+            (user["user_id"], user["tenant_id"], run["request_id"], legacy_ids),
+        ).fetchall()
+    return [_confirmation(row, user) for row in rows] if DOMAIN_API_TOKEN else []
 
 
 @app.post("/v1/chat/stream")
 async def chat_stream(
     body: ChatRequest,
-    request: Request,
     user: dict = Depends(current_user),
     idempotency_key: Annotated[str, Header(alias="Idempotency-Key")] = "",
     x_test_fault: Annotated[str | None, Header(alias="X-Test-Fault")] = None,
 ):
-    test_fault = x_test_fault
-    if os.getenv("ENABLE_TEST_FAULTS", "false").lower() == "true" and not test_fault:
-        test_fault = {
-            "429": "llm_429",
-            "5xx": "llm_5xx",
-            "timeout": "llm_timeout",
-            "cancel": "cancel_stream",
-        }.get(os.getenv("SIMULATE_LLM_MODE", "off").lower())
+    loop = asyncio.get_running_loop()
+    accepted = loop.time()
     if not 8 <= len(idempotency_key) <= 128:
         raise HTTPException(status_code=422, detail="Idempotency-Key must be 8-128 characters")
+    config = load_config(CONFIG_PATH)
+    deadline = accepted + config["request_deadline_seconds"]
     try:
-        await asyncio.to_thread(db.create_conversation, body.conversation_id, user)
+        async with asyncio.timeout_at(deadline):
+            await asyncio.to_thread(db.create_conversation, body.conversation_id, user)
     except PermissionError as exc:
         raise HTTPException(status_code=404, detail="Conversation not found") from exc
+    except TimeoutError as exc:
+        raise HTTPException(status_code=503, detail="Request deadline exceeded before streaming") from exc
+
+    test_fault = None
+    if os.getenv("ENABLE_TEST_FAULTS", "false").lower() == "true":
+        test_fault = x_test_fault or {
+            "429": "llm_429", "5xx": "llm_5xx", "timeout": "llm_timeout", "cancel": "cancel_stream",
+        }.get(os.getenv("SIMULATE_LLM_MODE", "off").lower())
     request_id = uuid.uuid4()
     fingerprint = hashlib.sha256(body.text.encode("utf-8")).hexdigest()
-    config = load_config(CONFIG_PATH)
+    trace = [
+        {"type": "request", "request_id": str(request_id), "config_version": config["version"],
+         "prompt_version": config["prompt_version"], "model": config["model"],
+         "context_limit_chars": config["max_context_chars"]}
+    ]
 
     async def stream():
-        lock = conversation_locks.setdefault(body.conversation_id, asyncio.Lock())
-        async with lock:
-            existing = await asyncio.to_thread(
-                _run_for_key, user, body.conversation_id, idempotency_key
-            )
-            if existing:
+        span = get_tracer().start_span("chat.request", attributes={"request.id": str(request_id)})
+        context = otel.set_span_in_context(span)
+        delivery = get_tracer().start_span("sse.delivery", context=context)
+        span_id = span.get_span_context()
+        trace[0]["otel_trace_id"] = f"{span_id.trace_id:032x}" if span_id.is_valid else None
+        trace[0]["config_sha256"] = digest(config)
+        registered = terminal = False
+        worker = None
+        first_text_at = None
+        events = asyncio.Queue(maxsize=32)
+
+        async def on_event(name, data):
+            await events.put((name, data))
+
+        async def generate():
+            lock = conversation_locks.setdefault(body.conversation_id, asyncio.Lock())
+            with get_tracer().start_as_current_span("agent.run", context=context) as span:
+                span.set_attribute("request.id", str(request_id))
+                span.set_attribute("agent.config_version", config["version"])
+                async with AsyncExitStack() as stack:
+                    async with asyncio.timeout_at(deadline):
+                        await stack.enter_async_context(lock)
+                        assert run_semaphore is not None
+                        await stack.enter_async_context(run_semaphore)
+                        if test_fault in {"llm_unavailable", "qdrant_unavailable"}:
+                            raise RuntimeError(f"Injected test fault: {test_fault}")
+                        answer, stats = await run_agent(
+                            user, body.conversation_id, body.text, config, trace, on_event, test_fault,
+                        )
+                        await events.join()
+
+                    proposal = stats.pop("proposal", None)
+                    confirmation = None
+                    if proposal:
+                        confirmation = _confirmation(
+                            {**proposal, "payload_hash": payload_fingerprint(proposal["proposal"])},
+                            user,
+                        )
+                        proposal["confirmation_hash"] = token_hash(confirmation["confirmation_token"])
+                    memory_revision = stats.pop("memory_revision")
+                    trace.append(
+                        {"type": "response",
+                         "ttft_ms": (round((first_text_at - accepted) * 1000, 2)
+                                     if first_text_at is not None else None),
+                         "duration_ms": round((loop.time() - accepted) * 1000, 2),
+                         "state": "completed", **stats}
+                    )
+                    # Once the atomic commit starts, resolve its outcome before releasing the slot.
+                    with get_tracer().start_as_current_span("history.persist"):
+                        await run_sync(
+                            db.complete_run, request_id, body.conversation_id, user,
+                            body.text, answer, trace, memory_revision, proposal,
+                        )
+                    return confirmation
+
+        try:
+            with anyio.CancelScope(shield=True):
+                registered = await asyncio.to_thread(
+                    db.record_run, request_id, user["user_id"], body.conversation_id,
+                    idempotency_key, fingerprint, config["version"],
+                )
+            if not registered:
+                existing = await asyncio.to_thread(_run_for_key, user, body.conversation_id, idempotency_key)
                 if existing["request_hash"] != fingerprint:
                     yield _event("error", {"code": "idempotency_conflict"})
-                    return
-                if existing["status"] == "completed":
-                    yield _event(
-                        "meta",
-                        {
-                            "request_id": str(existing["request_id"]),
-                            "config_version": existing["config_version"],
-                            "replayed": True,
-                        },
-                    )
+                elif existing["status"] == "completed":
+                    yield _event("meta", {
+                        "request_id": str(existing["request_id"]),
+                        "config_version": existing["config_version"], "replayed": True,
+                    })
                     for part in format_events(existing["response_text"] or ""):
                         yield _event("token", {"text": part})
+                    for confirmation in await asyncio.to_thread(_replay_confirmations, existing, user):
+                        yield _event("confirmation", confirmation)
                     yield _event("done", {"status": "completed", "replayed": True})
-                    return
-                code = (
-                    "request_already_in_progress"
-                    if existing["status"] == "running"
-                    else "request_not_replayable_use_new_key"
-                )
-                yield _event("error", {"code": code})
+                else:
+                    code = (
+                        "request_already_in_progress" if existing["status"] == "running"
+                        else "request_not_replayable_use_new_key"
+                    )
+                    yield _event("error", {"code": code})
                 return
 
-            try:
-                await asyncio.to_thread(
-                    db.record_run,
-                    request_id,
-                    user["user_id"],
-                    body.conversation_id,
-                    idempotency_key,
-                    fingerprint,
-                    config["version"],
-                )
-            except psycopg.errors.UniqueViolation:
-                yield _event("error", {"code": "request_already_in_progress"})
-                return
-            trace = [
-                {
-                    "type": "request",
-                    "request_id": str(request_id),
-                    "config_version": config["version"],
-                    "prompt_version": config["prompt_version"],
-                    "model": config["model"],
-                    "context_limit_chars": config["max_context_chars"],
-                }
-            ]
-            accepted = time.monotonic()
-            yield _event(
-                "meta",
-                {"request_id": str(request_id), "config_version": config["version"], "replayed": False},
-            )
+            yield _event("meta", {
+                "request_id": str(request_id), "config_version": config["version"], "replayed": False,
+            })
             yield _event("status", {"state": "running"})
-            try:
-                assert run_semaphore is not None
-                with get_tracer().start_as_current_span("agent.run") as span:
-                    span.set_attribute("request.id", str(request_id))
-                    span.set_attribute("agent.config_version", config["version"])
-                    async with asyncio.timeout(config["request_deadline_seconds"]):
-                        async with run_semaphore:
-                            if os.getenv("ENABLE_TEST_FAULTS", "false").lower() == "true" and test_fault in {"llm_unavailable", "qdrant_unavailable"}:
-                                raise RuntimeError(f"Injected test fault: {test_fault}")
-                            event_queue = asyncio.Queue()
-                            async def on_agent_event(event, payload):
-                                await event_queue.put((event, payload))
-                            agent_task = asyncio.create_task(run_agent(
-                                user, body.conversation_id, body.text, config, trace, on_agent_event,
-                                test_fault if os.getenv("ENABLE_TEST_FAULTS", "false").lower() == "true" else None,
-                            ))
-                            first_text_at = None
-                            while not agent_task.done() or not event_queue.empty():
-                                if await request.is_disconnected():
-                                    agent_task.cancel()
-                                    await asyncio.gather(agent_task, return_exceptions=True)
-                                    trace.append({"type": "stream_cancelled", "reason": "client_disconnected"})
-                                    await asyncio.to_thread(db.finish_run, request_id, "cancelled", trace)
-                                    return
-                                try:
-                                    event_name, event_data = await asyncio.wait_for(event_queue.get(), timeout=0.25)
-                                except TimeoutError:
-                                    continue
-                                if event_name == "token" and event_data.get("text") and first_text_at is None:
-                                    first_text_at = time.monotonic()
-                                elif event_name == "reset":
-                                    first_text_at = None
-                                yield _event(event_name, event_data)
-                            answer, agent_stats = await agent_task
-                if await request.is_disconnected():
-                    trace.append({"type": "stream_cancelled", "reason": "client_disconnected"})
-                    await asyncio.to_thread(db.finish_run, request_id, "cancelled", trace)
-                    return
-                proposal_tokens = agent_stats.pop("proposal_tokens", {})
-                trace.append(
-                    {
-                        "type": "response",
-                        "ttft_ms": round((first_text_at - accepted) * 1000, 2)
-                        if first_text_at
-                        else None,
-                        "duration_ms": round((time.monotonic() - accepted) * 1000, 2),
-                        **agent_stats,
-                    }
-                )
-                with get_tracer().start_as_current_span("history.persist") as persist_span:
-                    persist_started = time.monotonic()
-                    await asyncio.to_thread(db.complete_run, request_id, body.conversation_id, body.text, answer, trace)
-                    persist_span.set_attribute("history.duration_ms", round((time.monotonic() - persist_started) * 1000, 2))
-                for proposal_id, confirmation_token in proposal_tokens.items():
-                    yield _event("confirmation", {"proposal_id": proposal_id, "confirmation_token": confirmation_token})
-                yield _event("done", {"status": "completed"})
-            except asyncio.CancelledError:
-                if "agent_task" in locals() and not agent_task.done():
-                    agent_task.cancel()
-                    await asyncio.gather(agent_task, return_exceptions=True)
-                trace.append({"type": "stream_cancelled", "reason": "generator_cancelled"})
-                await asyncio.to_thread(db.finish_run, request_id, "cancelled", trace)
-                raise
-            except (TimeoutError, RuntimeError) as exc:
-                trace.append(
-                    {"type": "request_error", "error_type": type(exc).__name__, "message": str(exc)[:300]}
-                )
-                await asyncio.to_thread(db.finish_run, request_id, "failed", trace)
-                yield _event("error", {"code": "agent_failed", "message": str(exc)[:300]})
-            except Exception as exc:
-                logger.exception("Request %s failed", request_id)
-                trace.append(
-                    {"type": "request_error", "error_type": type(exc).__name__, "message": str(exc)[:300]}
-                )
-                await asyncio.to_thread(db.finish_run, request_id, "failed", trace)
-                yield _event("error", {"code": "dependency_error", "message": type(exc).__name__})
+            worker = asyncio.create_task(generate())
 
-    return StreamingResponse(
-        stream(),
-        media_type="text/event-stream",
+            def wake_on_completion(_):
+                if events.empty():
+                    events.put_nowait(None)
+
+            worker.add_done_callback(wake_on_completion)
+            while not worker.done() or not events.empty():
+                event = await events.get()
+                if event is None:
+                    events.task_done()
+                    break
+                name, data = event
+                if name == "token" and data.get("text") and first_text_at is None:
+                    first_text_at = loop.time()
+                    delivery.set_attribute("response.ttft_ms", (first_text_at - accepted) * 1000)
+                yield _event(name, data)
+                events.task_done()
+            confirmation = await worker
+            terminal = True
+            delivery.set_attribute("request.status", "completed")
+            if confirmation:
+                yield _event("confirmation", confirmation)
+            yield _event("done", {"status": "completed"})
+        except Exception as exc:
+            if not isinstance(exc, (TimeoutError, RuntimeError)):
+                logger.warning("Request %s failed: %s", request_id, type(exc).__name__)
+            trace.append({
+                "type": "request_error", "error_type": type(exc).__name__,
+                "reason": ("deadline" if isinstance(exc, TimeoutError) else
+                           "budget" if isinstance(exc, RuntimeError) and "budget" in str(exc) else "error"),
+                "duration_ms": round((loop.time() - accepted) * 1000, 2),
+                "ttft_ms": (round((first_text_at - accepted) * 1000, 2)
+                            if first_text_at is not None else None),
+            })
+            delivery.set_attribute("request.status", "failed")
+            if registered:
+                with anyio.CancelScope(shield=True):
+                    await asyncio.to_thread(db.finish_run, request_id, "failed", trace)
+                terminal = True
+            code = "agent_failed" if isinstance(exc, (TimeoutError, RuntimeError)) else "dependency_error"
+            message = str(exc)[:300] if isinstance(exc, RuntimeError) else (
+                "Request deadline exceeded" if isinstance(exc, TimeoutError) else type(exc).__name__
+            )
+            yield _event("error", {"code": code, "message": message})
+        finally:
+            with anyio.CancelScope(shield=True):
+                if worker is not None:
+                    if not worker.done():
+                        worker.cancel()
+                    await asyncio.gather(worker, return_exceptions=True)
+                if registered and not terminal:
+                    delivery.set_attribute("request.status", "cancelled")
+                    trace.append({
+                        "type": "stream_cancelled", "reason": "client_disconnected",
+                        "duration_ms": round((loop.time() - accepted) * 1000, 2),
+                        "ttft_ms": (round((first_text_at - accepted) * 1000, 2)
+                                    if first_text_at is not None else None),
+                    })
+                    await asyncio.to_thread(db.finish_run, request_id, "cancelled", trace)
+                delivery.set_attribute("request.duration_ms", (loop.time() - accepted) * 1000)
+                delivery.end()
+                span.end()
+
+    return ChatStreamResponse(
+        stream(), media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
 @app.post("/v1/memories", status_code=201)
-async def remember(body: MemoryRequest, user: dict = Depends(current_user)):
-    memory_id = await asyncio.to_thread(get_user_memory().save, user, body.text)
+def remember(body: MemoryRequest, user: dict = Depends(current_user)):
+    memory_id = get_user_memory().save(user, body.text)
     return {"memory_id": memory_id, "version": 1}
 
 
 @app.put("/v1/memories/{memory_id}")
-async def update_memory(memory_id: str, body: MemoryRequest, user: dict = Depends(current_user)):
+def update_memory(memory_id: str, body: MemoryRequest, user: dict = Depends(current_user)):
     try:
-        stored_id = await asyncio.to_thread(get_user_memory().save, user, body.text, memory_id)
+        stored_id = get_user_memory().save(user, body.text, memory_id)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="Invalid memory ID") from exc
     except PermissionError as exc:
@@ -360,9 +442,9 @@ async def update_memory(memory_id: str, body: MemoryRequest, user: dict = Depend
 
 
 @app.delete("/v1/memories/{memory_id}")
-async def delete_memory(memory_id: str, user: dict = Depends(current_user)):
+def delete_memory(memory_id: str, user: dict = Depends(current_user)):
     try:
-        deleted = await asyncio.to_thread(get_user_memory().delete, user, memory_id)
+        deleted = get_user_memory().delete(user, memory_id)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="Invalid memory ID") from exc
     except PermissionError as exc:
@@ -373,75 +455,79 @@ async def delete_memory(memory_id: str, user: dict = Depends(current_user)):
 
 
 @app.delete("/v1/memories")
-async def clear_memories(user: dict = Depends(current_user)):
-    count = await asyncio.to_thread(get_user_memory().clear, user)
+def clear_memories(user: dict = Depends(current_user)):
+    count = get_user_memory().clear(user)
     return {"deleted_count": count}
+
+
+def _authorize_proposal(proposal_id: uuid.UUID, token: str, user: dict) -> dict:
+    with db.connection() as conn:
+        row = conn.execute(
+            """SELECT * FROM proposals WHERE proposal_id=%s AND user_id=%s AND tenant_id=%s
+               FOR UPDATE""",
+            (proposal_id, user["user_id"], user["tenant_id"]),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Proposal not found")
+        submitted_hash = token_hash(token)
+        stored_match = hmac.compare_digest(row["confirmation_hash"], submitted_hash)
+        replay_match = DOMAIN_API_TOKEN and hmac.compare_digest(
+            token_hash(_confirmation(row, user)["confirmation_token"]), submitted_hash,
+        )
+        if (
+            not (stored_match or replay_match)
+            or not hmac.compare_digest(row["payload_hash"], payload_fingerprint(row["payload"]))
+        ):
+            raise HTTPException(status_code=403, detail="Confirmation does not match this proposal")
+        if row["status"] == "pending":
+            conn.execute("UPDATE proposals SET status='confirmed' WHERE proposal_id=%s", (proposal_id,))
+        elif row["status"] not in {"confirmed", "created"}:
+            raise HTTPException(status_code=409, detail="Proposal has been superseded or revoked")
+        return row
+
+
+def _finish_proposal(proposal_id: uuid.UUID, ticket_id: str) -> bool:
+    with db.connection() as conn:
+        return conn.execute(
+            """UPDATE proposals SET status='created',ticket_id=%s
+               WHERE proposal_id=%s AND status='confirmed'""",
+            (ticket_id, proposal_id),
+        ).rowcount == 1
 
 
 @app.post("/v1/proposals/{proposal_id}/confirm")
 async def confirm_proposal(
-    proposal_id: str,
+    proposal_id: uuid.UUID,
     body: ConfirmRequest,
     user: dict = Depends(current_user),
 ):
+    row = await asyncio.to_thread(_authorize_proposal, proposal_id, body.confirmation_token, user)
+    if row["status"] == "created":
+        return {"ticket_id": row["ticket_id"], "created": False, "replayed": True}
+    domain = DomainAPI()
     try:
-        proposal_uuid = uuid.UUID(proposal_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail="Invalid proposal ID") from exc
-    lock = proposal_locks.setdefault(proposal_id, asyncio.Lock())
-    async with lock:
-        with db.connection() as conn:
-            row = conn.execute(
-                "SELECT * FROM proposals WHERE proposal_id=%s AND user_id=%s AND tenant_id=%s",
-                (proposal_uuid, user["user_id"], user["tenant_id"]),
-            ).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="Proposal not found")
-        confirmation_hash = hashlib.sha256(body.confirmation_token.encode()).hexdigest()
-        if not secrets_compare(row["confirmation_hash"], confirmation_hash):
-            raise HTTPException(status_code=403, detail="Confirmation does not match this proposal")
-        if row["status"] == "created":
-            return {"ticket_id": row["ticket_id"], "created": False, "replayed": True}
-        if row["status"] != "pending":
-            raise HTTPException(status_code=409, detail="Proposal has been superseded or revoked")
-        from nimbusdesk.domain_client import DomainAPI
-
-        domain = DomainAPI()
-        try:
-            ticket = await domain.create_ticket(
-                row["payload"], user, f"proposal:{proposal_uuid}"
-            )
-        except httpx.HTTPError as exc:
-            raise HTTPException(status_code=503, detail="Ticket service unavailable") from exc
-        finally:
-            await domain.close()
-        with db.connection() as conn:
-            conn.execute(
-                """UPDATE proposals SET status='created',ticket_id=%s
-                   WHERE proposal_id=%s AND user_id=%s AND status='pending'""",
-                (ticket["ticket_id"], proposal_uuid, user["user_id"]),
-            )
-        return {"ticket_id": ticket["ticket_id"], "created": True, "replayed": False}
+        ticket = await domain.create_ticket(row["payload"], user, f"proposal:{proposal_id}")
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=503, detail="Ticket service unavailable") from exc
+    finally:
+        await domain.close()
+    created = await asyncio.to_thread(_finish_proposal, proposal_id, ticket["ticket_id"])
+    return {"ticket_id": ticket["ticket_id"], "created": created, "replayed": not created}
 
 
 @app.get("/v1/traces/{request_id}")
-async def get_trace(request_id: str, user: dict = Depends(current_user)):
+def get_trace(request_id: str, user: dict = Depends(current_user)):
     try:
         parsed_id = uuid.UUID(request_id)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="Invalid request ID") from exc
     with db.connection() as conn:
         row = conn.execute(
-            """SELECT request_id,conversation_id,config_version,status,trace
-               FROM request_runs WHERE request_id=%s AND user_id=%s""",
-            (parsed_id, user["user_id"]),
+            """SELECT r.request_id,r.conversation_id,r.config_version,r.status,r.trace
+               FROM request_runs r JOIN conversations c USING (conversation_id)
+               WHERE r.request_id=%s AND r.user_id=%s AND c.tenant_id=%s""",
+            (parsed_id, user["user_id"], user["tenant_id"]),
         ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Trace not found")
     return dict(row)
-
-
-def secrets_compare(left: str, right: str) -> bool:
-    import hmac
-
-    return hmac.compare_digest(left, right)

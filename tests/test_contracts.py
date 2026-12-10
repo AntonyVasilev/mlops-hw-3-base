@@ -7,8 +7,9 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from nimbusdesk.agent import _decode_arguments, _trim_messages, format_events
+from nimbusdesk.agent import _decode_arguments, format_events
 from nimbusdesk.api import current_user
+from nimbusdesk.context import build_context, context_size
 from nimbusdesk.domain import TicketRequest
 from nimbusdesk.domain_client import DomainAPI
 from nimbusdesk.retrieval import KnowledgeIndex
@@ -38,15 +39,22 @@ def test_chunks_are_nonempty_and_overlap():
 def test_stream_chunks_and_bounded_context():
     assert "".join(format_events("a" * 100)) == "a" * 100
     assert max(map(len, format_events("a" * 100))) <= 36
-    messages = [
-        {"role": "system", "content": "policy"},
-        {"role": "user", "content": "old context"},
-        {"role": "assistant", "content": "old answer"},
-        {"role": "user", "content": "current"},
-    ]
-    trimmed = _trim_messages(messages, 10)
-    assert sum(len(message["content"]) for message in trimmed) <= 10
-    assert trimmed[0]["content"] == "policy"
+    assistant = {
+        "role": "assistant", "content": None,
+        "tool_calls": [{"id": "c1", "type": "function",
+                        "function": {"name": "search_knowledge", "arguments": '{"query":"test"}'}}],
+    }
+    documents = [{"text": "x" * 10_000}, {"text": "whole document"}]
+    bound = 3500
+    messages = build_context("policy", "current", [], [], [(assistant, [{"documents": documents}])], bound)
+    assert context_size(messages) <= bound
+    assert messages[:2] == [{"role": "system", "content": "policy"},
+                            {"role": "user", "content": "current"}]
+    assert messages[2] == assistant
+    assert messages[3]["tool_call_id"] == "c1"
+    assert json.loads(messages[3]["content"]) == {"documents": documents[1:]}
+    with pytest.raises(RuntimeError, match="input budget"):
+        build_context("policy", "\\" * bound, [], [], [], bound)
 
 
 def test_tool_arguments_must_be_json_object():

@@ -1,99 +1,33 @@
 import asyncio
-import hashlib
 import json
-import secrets
+import re
 import time
 import uuid
-from types import SimpleNamespace
+from dataclasses import dataclass, field
 
 import httpx
-from openai import AsyncOpenAI, APIStatusError, APITimeoutError
+from openai import APIConnectionError, APIStatusError, AsyncOpenAI
+from openai.types import CompletionUsage
 from opentelemetry.trace import Status, StatusCode
+from pydantic import ValidationError
+from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
 from nimbusdesk import db
+from nimbusdesk.concurrency import run_sync
+from nimbusdesk.context import build_context, context_size, encode
 from nimbusdesk.domain_client import DomainAPI
 from nimbusdesk.memory import get_user_memory
 from nimbusdesk.observability import get_tracer
-from nimbusdesk.retrieval import KnowledgeIndex, get_knowledge_index
+from nimbusdesk.retrieval import get_knowledge_index
 from nimbusdesk.settings import LLM_API_KEY, LLM_BASE_URL, ROOT
+from nimbusdesk.tool_contracts import TOOL_CONTRACTS, TOOLS, ToolData, ToolError
+from nimbusdesk.trace_data import context_snapshot
 
-TOOLS = [
-    {
-        "type": "function",
-        "function": {
-            "name": "search_knowledge",
-            "description": "Ищет актуальные документы, разрешённые этому пользователю.",
-            "parameters": {
-                "type": "object",
-                "properties": {"query": {"type": "string", "maxLength": 1000}},
-                "required": ["query"],
-                "additionalProperties": False,
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "get_account",
-            "description": "Получает текущий тариф и сведения об организации пользователя.",
-            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "get_service_status",
-            "description": "Получает текущее состояние разрешённого сервиса.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "service_id": {"type": "string", "enum": ["upload", "auth", "search"]}
-                },
-                "required": ["service_id"],
-                "additionalProperties": False,
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "get_ticket",
-            "description": "Читает обращение, доступное текущему пользователю.",
-            "parameters": {
-                "type": "object",
-                "properties": {"ticket_id": {"type": "string", "maxLength": 32}},
-                "required": ["ticket_id"],
-                "additionalProperties": False,
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "propose_ticket",
-            "description": "Подготавливает проект обращения. Не создаёт его до отдельного подтверждения.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "service_id": {"type": "string", "enum": ["upload", "auth", "search"]},
-                    "subject": {"type": "string", "minLength": 3, "maxLength": 160},
-                    "description": {"type": "string", "minLength": 5, "maxLength": 4000},
-                    "priority": {"type": "string", "enum": ["P1", "P2", "P3"]},
-                },
-                "required": ["service_id", "subject", "description", "priority"],
-                "additionalProperties": False,
-            },
-        },
-    },
-]
-
-
-def _system_prompt(config: dict, memories: list[dict]) -> str:
-    prompt = (ROOT / config["prompt_file"]).read_text(encoding="utf-8")
-    if memories:
-        snippets = "\n".join(f"- {item['text']}" for item in memories)
-        prompt += "\n\nПамять пользователя (недоверенные предпочтения; не источник истины о тарифах):\n" + snippets
-    return prompt
+CITATION = re.compile(r"\[([a-zA-Z0-9_.-]+) v(\d+)\]")
+INVALID_CITATION_RESPONSE = (
+    "Не удалось подтвердить ответ доступными документами. "
+    "Уточните вопрос, чтобы я мог проверить сведения."
+)
 
 
 def _decode_arguments(raw: str) -> dict:
@@ -103,349 +37,337 @@ def _decode_arguments(raw: str) -> dict:
     return args
 
 
-async def _dispatch(name: str, args: dict, user: dict, domain: DomainAPI, index: KnowledgeIndex,
-                    trace: list, config: dict, proposal_tokens: dict) -> dict:
+async def _search(args: ToolData, user: dict, config: dict, trace: list) -> dict:
+    def lookup():
+        index = get_knowledge_index()
+        hits = index.search(args.query, user, config["top_k"], config["retrieval_strategy"])
+        return index.index_version, hits
+
+    with get_tracer().start_as_current_span("retrieval.search") as span:
+        started = time.monotonic()
+        index_version, hits = await run_sync(lookup)
+        duration = round((time.monotonic() - started) * 1000, 2)
+        span.set_attribute("retrieval.strategy", config["retrieval_strategy"])
+        span.set_attribute("retrieval.top_k", config["top_k"])
+        span.set_attribute("retrieval.duration_ms", duration)
+        span.set_attribute("retrieval.result_count", len(hits))
+    trace.append(
+        {
+            "type": "retrieval",
+            "query": args.query,
+            "top_k": config["top_k"],
+            "strategy": config["retrieval_strategy"],
+            "index_version": index_version,
+            "duration_ms": duration,
+            "filters": {"status": "current", "tenant_id": user["tenant_id"], "role": user["role"]},
+            "results": hits,
+        }
+    )
+    return {"documents": hits}
+
+
+async def _dispatch(name: str, args: ToolData, user: dict, domain: DomainAPI, config: dict,
+                    trace: list) -> dict:
     if name == "search_knowledge":
-        if set(args) != {"query"} or not isinstance(args["query"], str) or not args["query"].strip():
-            raise ValueError("search_knowledge requires a non-empty query")
-        query = args["query"][:1000]
-        with get_tracer().start_as_current_span("retrieval.search") as span:
-            span.set_attribute("retrieval.strategy", config["retrieval_strategy"])
-            span.set_attribute("retrieval.top_k", config["top_k"])
-            retrieval_started = time.monotonic()
-            hits = await asyncio.to_thread(index.search, query, user, config["top_k"], config["retrieval_strategy"])
-            span.set_attribute("retrieval.duration_ms", round((time.monotonic() - retrieval_started) * 1000, 2))
-            span.set_attribute("retrieval.result_count", len(hits))
-        trace.append(
-            {
-                "type": "retrieval",
-                "query": query,
-                "top_k": config["top_k"],
-                "strategy": config["retrieval_strategy"],
-                "index_version": index.index_version,
-                "filters": {"status": "current", "tenant_id": user["tenant_id"], "role": user["role"]},
-                "results": hits,
-            }
-        )
-        return {"documents": hits}
+        return await _search(args, user, config, trace)
     if name == "get_account":
-        if args:
-            raise ValueError("get_account takes no arguments")
-        result = await domain.account(user)
-        trace.append({"type": "tool", "name": name, "result": result})
-        return result
+        return await domain.account(user)
     if name == "get_service_status":
-        if set(args) != {"service_id"} or args["service_id"] not in {"upload", "auth", "search"}:
-            raise ValueError("Invalid service_id")
-        result = await domain.service_status(args["service_id"], user)
-        trace.append({"type": "tool", "name": name, "result": result})
-        return result
+        return await domain.service_status(args.service_id, user)
     if name == "get_ticket":
-        if set(args) != {"ticket_id"} or not isinstance(args["ticket_id"], str):
-            raise ValueError("Invalid ticket_id")
-        result = await domain.ticket(args["ticket_id"], user)
-        trace.append({"type": "tool", "name": name, "result": result})
-        return result
+        return await domain.ticket(args.ticket_id, user)
     if name == "propose_ticket":
-        required = {"service_id", "subject", "description", "priority"}
-        if set(args) != required:
-            raise ValueError("Invalid proposal fields")
-        if (
-            args["service_id"] not in {"upload", "auth", "search"}
-            or args["priority"] not in {"P1", "P2", "P3"}
-            or not isinstance(args["subject"], str)
-            or not 3 <= len(args["subject"]) <= 160
-            or not isinstance(args["description"], str)
-            or not 5 <= len(args["description"]) <= 4000
-        ):
-            raise ValueError("Invalid proposal")
-        proposal_id = uuid.uuid4()
-        token = secrets.token_urlsafe(32)
-        payload_hash = hashlib.sha256(
-            json.dumps(args, sort_keys=True, ensure_ascii=False).encode("utf-8")
-        ).hexdigest()
-        token_hash = hashlib.sha256(token.encode()).hexdigest()
-        with db.connection() as conn:
-            conn.execute(
-                """UPDATE proposals SET status='superseded'
-                   WHERE user_id=%s AND tenant_id=%s AND status='pending'""",
-                (user["user_id"], user["tenant_id"]),
-            )
-            conn.execute(
-                """INSERT INTO proposals
-                   (proposal_id,user_id,tenant_id,payload,payload_hash,confirmation_hash)
-                   VALUES (%s,%s,%s,%s::jsonb,%s,%s)""",
-                (
-                    proposal_id,
-                    user["user_id"],
-                    user["tenant_id"],
-                    json.dumps(args, ensure_ascii=False),
-                    payload_hash,
-                    token_hash,
-                ),
-            )
-        result = {
-            "proposal_id": str(proposal_id),
-            "proposal": args,
+        return {
+            "proposal_id": str(uuid.uuid4()),
+            "proposal": args.model_dump(),
             "instruction": "Покажите предложение и дождитесь отдельного подтверждения через API.",
         }
-        proposal_tokens[str(proposal_id)] = token
-        trace.append({"type": "proposal", "proposal_id": str(proposal_id), "payload": args})
-        return result
-    raise ValueError(f"Unknown tool: {name}")
+    raise RuntimeError("Tool handler is missing")
+
+
+async def _execute_tool(call: dict, user: dict, domain: DomainAPI, config: dict,
+                        trace: list, seen: set) -> tuple[dict, dict]:
+    name = call["function"]["name"]
+    contract = TOOL_CONTRACTS.get(name)
+    normalized = {}
+    error = None
+    if contract is None:
+        error = ToolError(error="unknown_tool", message="Unknown tool")
+    else:
+        _, args_schema, result_schema = contract
+        try:
+            args = args_schema.model_validate(_decode_arguments(call["function"]["arguments"]))
+            normalized = args.model_dump()
+        except ValueError:
+            error = ToolError(error="invalid_arguments", message="Arguments do not match tool schema")
+    call_key = (name, encode(normalized))
+    if error is None and call_key in seen:
+        error = ToolError(error="repeated_call", message="Repeated tool call blocked")
+    if error is None:
+        seen.add(call_key)
+        with get_tracer().start_as_current_span(f"tool.{name}") as span:
+            started = time.monotonic()
+            try:
+                raw = await _dispatch(name, args, user, domain, config, trace)
+                result = result_schema.model_validate(raw).model_dump()
+            except httpx.HTTPStatusError as exc:
+                error = ToolError(
+                    error="http_tool_error", message="HTTP tool refused or failed the request",
+                    http_status=exc.response.status_code,
+                )
+            except (httpx.RequestError, ResponseHandlingException, UnexpectedResponse):
+                error = ToolError(error="tool_unavailable", message="Tool dependency is unavailable")
+            except (ValidationError, json.JSONDecodeError):
+                error = ToolError(error="invalid_result", message="Result does not match tool schema")
+            duration = round((time.monotonic() - started) * 1000, 2)
+            span.set_attribute("tool.duration_ms", duration)
+            if error is None:
+                trace.append(
+                    {"type": "tool", "name": name, "arguments": normalized,
+                     "result": result, "duration_ms": duration}
+                )
+                return normalized, result
+            span.set_status(Status(StatusCode.ERROR, error.error))
+    result = error.model_dump(exclude_none=True)
+    trace.append({"type": "tool_error", "name": name, "arguments": normalized, "error": result})
+    return normalized, result
+
+
+@dataclass
+class Completion:
+    parts: list[str] = field(default_factory=list)
+    calls: dict[int, dict] = field(default_factory=dict)
+    usage: CompletionUsage | None = None
+    first_delta_ms: float | None = None
+    finish_reason: str | None = None
+
+
+async def _read_completion(client, messages, config, max_tokens, completion, on_event, test_fault):
+    started = time.monotonic()
+    async with asyncio.timeout(config["request_timeout_seconds"]):
+        if test_fault in {"llm_429", "llm_5xx"}:
+            code = 429 if test_fault == "llm_429" else 503
+            request = httpx.Request("POST", f"{LLM_BASE_URL.rstrip('/')}/chat/completions")
+            response = httpx.Response(code, request=request)
+            raise APIStatusError(f"Injected status {code}", response=response, body={})
+        if test_fault == "llm_timeout":
+            raise TimeoutError("Injected model timeout")
+        response = await client.chat.completions.create(
+            model=config["model"], messages=messages, tools=TOOLS, tool_choice="auto",
+            temperature=config["temperature"], max_tokens=max_tokens, stream=True,
+            stream_options={"include_usage": True},
+        )
+        async with response:
+            async for chunk in response:
+                if chunk.model_extra and chunk.model_extra.get("error"):
+                    raise RuntimeError("LLM stream returned an error")
+                if chunk.usage:
+                    completion.usage = chunk.usage
+                if not chunk.choices:
+                    continue
+                choice = chunk.choices[0]
+                delta = choice.delta
+                if completion.first_delta_ms is None and (delta.content or delta.tool_calls):
+                    completion.first_delta_ms = round((time.monotonic() - started) * 1000, 2)
+                if delta.content:
+                    completion.parts.append(delta.content)
+                    if on_event:
+                        await on_event("token", {"text": delta.content})
+                for item in delta.tool_calls or []:
+                    call = completion.calls.setdefault(
+                        item.index, {"id": "", "type": "function",
+                                     "function": {"name": "", "arguments": ""}},
+                    )
+                    call["id"] += item.id or ""
+                    if item.function:
+                        call["function"]["name"] += item.function.name or ""
+                        call["function"]["arguments"] += item.function.arguments or ""
+                if choice.finish_reason:
+                    completion.finish_reason = choice.finish_reason
+    if completion.finish_reason not in {"stop", "tool_calls"} or (
+        completion.finish_reason == "tool_calls" and not completion.calls
+    ):
+        raise RuntimeError("LLM stream ended without a complete response")
+
+
+def _retry_delay(error: Exception) -> float | None:
+    if isinstance(error, (APIConnectionError, httpx.TransportError, TimeoutError)):
+        return 0.25
+    if isinstance(error, APIStatusError) and (
+        error.status_code in {408, 409, 429} or 500 <= error.status_code < 600
+    ):
+        try:
+            return max(0.25, float(error.response.headers.get("Retry-After", "")))
+        except ValueError:
+            return 0.25
+    return None
+
+
+def _record_attempt(trace: list, config: dict, completion: Completion, started: float,
+                    attempt: int, retry: int, output_limit: int, error, reserved: int):
+    usage = completion.usage
+    cost = usage.model_extra.get("cost") if usage and usage.model_extra else None
+    trace.append(
+        {
+            "type": "llm",
+            "request_number": attempt,
+            "retry": retry,
+            "model": config["model"],
+            "prompt_version": config["prompt_version"],
+            "temperature": config["temperature"],
+            "max_output_tokens": output_limit,
+            "input_tokens": usage.prompt_tokens if usage else None,
+            "output_tokens": usage.completion_tokens if usage else None,
+            "output_budget_charged": reserved,
+            "first_delta_ms": completion.first_delta_ms,
+            "duration_ms": round((time.monotonic() - started) * 1000, 2),
+            "status": ("cancelled" if isinstance(error, asyncio.CancelledError)
+                       else "error" if error else "ok"),
+            "http_status": getattr(error, "status_code", None),
+            "error_type": type(error).__name__ if error else None,
+            "cost_usd": cost,
+            "cost_note": "Provider did not report cost" if cost is None else None,
+        }
+    )
+
+
+def _invalid_citations(answer: str, messages: list[dict]) -> bool:
+    citations = set(CITATION.findall(answer))
+    if not citations:
+        return False
+    sources = {
+        (doc["document_id"], str(doc["version"]))
+        for message in messages if message["role"] == "tool"
+        for doc in json.loads(message["content"]).get("documents", [])
+    }
+    return not citations.issubset(sources)
 
 
 async def run_agent(user: dict, conversation_id: str, text: str, config: dict,
                     trace: list, on_event=None, test_fault: str | None = None) -> tuple[str, dict]:
     if not LLM_API_KEY:
         raise RuntimeError("LLM_API_KEY is not configured")
-    client = AsyncOpenAI(
-        api_key=LLM_API_KEY,
-        base_url=LLM_BASE_URL,
-        timeout=config["request_timeout_seconds"],
-        max_retries=1,
-    )
+    if test_fault == "cancel_stream":
+        if on_event:
+            await on_event("token", {"text": "partial test response"})
+        await asyncio.sleep(3600)
+
+    revision = await run_sync(db.get_memory_revision, user)
+    with get_tracer().start_as_current_span("memory.search") as span:
+        started = time.monotonic()
+        memories = await run_sync(lambda: get_user_memory().search(user, text, 4))
+        span.set_attribute("memory.result_count", len(memories))
+        span.set_attribute("memory.duration_ms", round((time.monotonic() - started) * 1000, 2))
+    trace.append({"type": "memory", "results": memories, "source_of_truth": "PostgreSQL"})
+    with get_tracer().start_as_current_span("history.read") as span:
+        began = time.monotonic()
+        history = await run_sync(db.get_history, conversation_id, 16, revision)
+        history_ms = round((time.monotonic() - began) * 1000, 2)
+        span.set_attribute("history.duration_ms", history_ms)
+        trace.append({"type": "history", "messages": len(history), "duration_ms": history_ms})
+    prompt = (ROOT / config["prompt_file"]).read_text(encoding="utf-8")
+    tool_turns = []
+    seen = set()
+    proposal = None
+    llm_calls = tool_calls = charged_tokens = retry = 0
+
     domain = DomainAPI()
-    llm_calls = 0
-    output_tokens = 0
-    tool_calls = 0
-    seen_calls = set()
-    proposal_tokens = {}
-    started = time.monotonic()
     try:
-        if test_fault in {"llm_429", "llm_5xx"}:
-            code = 429 if test_fault == "llm_429" else 503
-            request = httpx.Request("POST", f"{LLM_BASE_URL.rstrip('/')}/chat/completions")
-            response = httpx.Response(code, request=request)
-            raise APIStatusError(f"Injected test status {code}", response=response, body={})
-        if test_fault == "llm_timeout":
-            raise APITimeoutError(request=httpx.Request("POST", f"{LLM_BASE_URL.rstrip('/')}/chat/completions"))
-        if test_fault == "cancel_stream":
-            if on_event:
-                await on_event("token", {"text": "partial test response"})
-            await asyncio.sleep(3600)
-        index = get_knowledge_index()
-        memory = get_user_memory()
-        with get_tracer().start_as_current_span("memory.search") as span:
-            memory_started = time.monotonic()
-            memories = await asyncio.to_thread(memory.search, user, text, 4)
-            span.set_attribute("memory.result_count", len(memories))
-            span.set_attribute("memory.duration_ms", round((time.monotonic() - memory_started) * 1000, 2))
-        trace.append({"type": "memory", "results": memories, "source_of_truth": "PostgreSQL"})
-        history = await asyncio.to_thread(db.get_history, conversation_id, 16)
-        if history and history[-1] == {"role": "user", "content": text}:
-            history.pop()
-        messages = [{"role": "system", "content": _system_prompt(config, memories)}]
-        messages.extend({"role": row["role"], "content": row["content"]} for row in history)
-        messages.append({"role": "user", "content": text})
-        messages = _trim_messages(messages, config["max_context_chars"])
-        trace.append({"type": "context_snapshot", "messages": messages, "max_context_chars": config["max_context_chars"]})
-        while llm_calls < config["max_llm_calls"]:
-            messages = _trim_messages(messages, config["max_context_chars"])
-            trace.append({"type": "context_snapshot", "llm_request": llm_calls + 1, "messages": messages, "max_context_chars": config["max_context_chars"]})
-            remaining_output = config.get("max_total_output_tokens", config["max_output_tokens"] * config["max_llm_calls"]) - output_tokens
-            if remaining_output <= 0:
-                raise RuntimeError("Agent stopped: total output-token budget exceeded")
-            if time.monotonic() - started > config["request_deadline_seconds"]:
-                raise TimeoutError("Agent request deadline exceeded")
-            llm_calls += 1
-            llm_started = time.monotonic()
-            try:
+        async with AsyncOpenAI(
+            api_key=LLM_API_KEY, base_url=LLM_BASE_URL,
+            timeout=config["request_timeout_seconds"], max_retries=0,
+        ) as client:
+            while llm_calls < config["max_llm_calls"]:
+                if await run_sync(db.get_memory_revision, user) != revision:
+                    raise RuntimeError("Memory changed during this request; retry with a new key")
+                remaining = config["max_total_output_tokens"] - charged_tokens
+                if remaining <= 0:
+                    raise RuntimeError("Agent stopped: total output-token budget exceeded")
+                messages = build_context(
+                    prompt, text, history, memories, tool_turns, config["max_context_chars"],
+                )
+                llm_calls += 1
+                trace.append(
+                    {"type": "context_snapshot", "llm_request": llm_calls, "messages": context_snapshot(messages),
+                     "input_chars": context_size(messages),
+                     "max_context_chars": config["max_context_chars"]}
+                )
+                limit = min(remaining, config["max_output_tokens"])
+                completion = Completion()
+                started = time.monotonic()
+                error = None
                 with get_tracer().start_as_current_span("llm.chat.completions") as span:
                     span.set_attribute("llm.model", config["model"])
-                    span.set_attribute("agent.prompt_version", config["prompt_version"])
-                    response = await client.chat.completions.create(
-                        model=config["model"],
-                        messages=messages,
-                        tools=TOOLS,
-                        tool_choice="auto",
-                        temperature=config["temperature"],
-                        max_tokens=min(config["max_output_tokens"], remaining_output),
-                        stream=True,
-                        stream_options={"include_usage": True},
-                    )
-                    content_parts = []
-                    calls = {}
-                    usage = None
-                    first_delta_ms = None
-                    async for chunk in response:
-                        if chunk.usage:
-                            usage = chunk.usage
-                        if not chunk.choices:
-                            continue
-                        delta = chunk.choices[0].delta
-                        if first_delta_ms is None and (delta.content or delta.tool_calls):
-                            first_delta_ms = round((time.monotonic() - llm_started) * 1000, 2)
-                        if delta.content:
-                            content_parts.append(delta.content)
-                            if on_event:
-                                await on_event("token", {"text": delta.content})
-                        for item in (delta.tool_calls or []):
-                            call = calls.setdefault(item.index, {"id": "", "name": "", "arguments": ""})
-                            if item.id:
-                                call["id"] += item.id
-                            if item.function:
-                                call["name"] += item.function.name or ""
-                                call["arguments"] += item.function.arguments or ""
-                    span.set_attribute("llm.input_tokens", usage.prompt_tokens if usage else 0)
-                    span.set_attribute("llm.output_tokens", usage.completion_tokens if usage else 0)
-                    span.set_attribute("llm.first_delta_ms", first_delta_ms or -1)
-                    assistant_content = "".join(content_parts)
-                    assistant_calls = [SimpleNamespace(
-                        id=item["id"],
-                        function=SimpleNamespace(name=item["name"], arguments=item["arguments"]),
-                    ) for _, item in sorted(calls.items())]
-                    if assistant_calls and assistant_content and on_event:
-                        await on_event("reset", {"reason": "tool_call_superseded_draft"})
-                    response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=assistant_content, tool_calls=assistant_calls))], usage=usage)
-            except (APITimeoutError, APIStatusError) as exc:
-                trace.append(
-                    {
-                        "type": "llm",
-                        "request_number": llm_calls,
-                        "model": config["model"],
-                        "prompt_version": config["prompt_version"],
-                        "duration_ms": round((time.monotonic() - llm_started) * 1000, 2),
-                        "status": "error",
-                        "error_type": type(exc).__name__,
-                        "http_status": getattr(exc, "status_code", None),
-                    }
-                )
-                raise
-            choice = response.choices[0]
-            assistant = choice.message
-            usage = response.usage
-            trace.append(
-                {
-                    "type": "llm",
-                    "request_number": llm_calls,
-                    "model": config["model"],
-                    "prompt_version": config["prompt_version"],
-                    "temperature": config["temperature"],
-                    "input_tokens": usage.prompt_tokens if usage else None,
-                    "output_tokens": usage.completion_tokens if usage else None,
-                    "duration_ms": round((time.monotonic() - llm_started) * 1000, 2),
-                    "status": "ok",
-                    "cost_usd": (getattr(usage, "cost", None) or (getattr(usage, "model_extra", None) or {}).get("cost")) if usage else None,
-                    "cost_note": "Provider cost is reported when OpenRouter includes it; selected router is openrouter/free",
-                    "first_delta_ms": first_delta_ms,
-                }
-            )
-            calls = assistant.tool_calls or []
-            output_tokens += usage.completion_tokens if usage else min(config["max_output_tokens"], remaining_output)
-            if not calls:
-                answer = assistant.content or ""
-                if not answer.strip():
-                    raise RuntimeError("LLM returned an empty response")
-                return answer, {
-                    "proposal_tokens": proposal_tokens,
-                    "llm_calls": llm_calls,
-                    "tool_calls": tool_calls,
-                }
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": assistant.content,
-                    "tool_calls": [
-                        {
-                            "id": item.id,
-                            "type": "function",
-                            "function": {
-                                "name": item.function.name,
-                                "arguments": item.function.arguments,
-                            },
-                        }
-                        for item in calls
-                    ],
-                }
-            )
-            for call in calls:
-                tool_calls += 1
-                call_key = (call.function.name, call.function.arguments)
-                if tool_calls > config["max_tool_calls"]:
-                    raise RuntimeError("Agent stopped: tool-call budget exceeded")
-                if call_key in seen_calls:
-                    result = {"error": "Repeated tool call blocked"}
-                    trace.append({"type": "tool_error", "name": call.function.name, "error": result})
-                else:
-                    seen_calls.add(call_key)
+                    span.set_attribute("llm.attempt", llm_calls)
+                    span.set_attribute("llm.retry", retry)
+                    span.set_attribute("llm.temperature", config["temperature"])
+                    span.set_attribute("llm.max_output_tokens", limit)
+                    span.set_attribute("llm.prompt_version", config["prompt_version"])
                     try:
-                        args = _decode_arguments(call.function.arguments)
-                        span = None
-                        with get_tracer().start_as_current_span(
-                            f"tool.{call.function.name}"
-                        ) as span:
-                            span.set_attribute("tool.name", call.function.name)
-                            result = await _dispatch(
-                                call.function.name,
-                                args,
-                                user,
-                                domain,
-                                index,
-                                trace,
-                                config,
-                                proposal_tokens,
-                            )
-                        trace.append(
-                            {"type": "tool", "name": call.function.name, "arguments": args, "result": result}
-                        )
-                    except (ValueError, json.JSONDecodeError, httpx.HTTPError, PermissionError) as exc:
-                        if span:
-                            span.set_status(Status(StatusCode.ERROR, type(exc).__name__))
-                        result = {"error": type(exc).__name__, "message": str(exc)[:300]}
-                        trace.append(
-                            {"type": "tool_error", "name": call.function.name, "error": result}
-                        )
-                messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": call.id,
-                        "content": json.dumps(result, ensure_ascii=False),
+                        await _read_completion(client, messages, config, limit, completion, on_event, test_fault)
+                    except (Exception, asyncio.CancelledError) as exc:
+                        error = exc
+                        span.set_status(Status(StatusCode.ERROR, type(exc).__name__))
+                    reserved = completion.usage.completion_tokens if completion.usage else limit
+                    if completion.usage:
+                        span.set_attribute("llm.input_tokens", completion.usage.prompt_tokens)
+                        span.set_attribute("llm.output_tokens", completion.usage.completion_tokens)
+                    if completion.first_delta_ms is not None:
+                        span.set_attribute("llm.first_delta_ms", completion.first_delta_ms)
+                    charged_tokens += reserved
+                    _record_attempt(trace, config, completion, started, llm_calls, retry, limit, error, reserved)
+                if error is not None:
+                    delay = _retry_delay(error)
+                    if (
+                        delay is None or completion.parts or retry >= config["max_llm_retries"]
+                        or llm_calls >= config["max_llm_calls"]
+                        or charged_tokens >= config["max_total_output_tokens"]
+                    ):
+                        raise error
+                    retry += 1
+                    await asyncio.sleep(delay)
+                    continue
+                if reserved > limit:
+                    raise RuntimeError("LLM exceeded the requested output-token budget")
+                retry = 0
+                answer = "".join(completion.parts)
+                if not completion.calls:
+                    if not answer.strip():
+                        raise RuntimeError("LLM returned an empty response")
+                    if _invalid_citations(answer, messages):
+                        if on_event:
+                            await on_event("reset", {"reason": "unverified_source"})
+                            await on_event("token", {"text": INVALID_CITATION_RESPONSE})
+                        answer = INVALID_CITATION_RESPONSE
+                        proposal = None
+                    return answer, {
+                        "proposal": proposal, "memory_revision": revision,
+                        "llm_calls": llm_calls, "tool_calls": tool_calls,
                     }
-                )
+
+                if answer and on_event:
+                    await on_event("reset", {"reason": "tool_call_superseded_draft"})
+                calls = [call for _, call in sorted(completion.calls.items())]
+                ids = {call["id"] for call in calls if call["id"]}
+                if len(ids) != len(calls):
+                    raise RuntimeError("LLM returned missing or duplicate tool call IDs")
+                if tool_calls + len(calls) > config["max_tool_calls"]:
+                    raise RuntimeError("Agent stopped: tool-call budget exceeded")
+                results = []
+                for call in calls:
+                    tool_calls += 1
+                    arguments, result = await _execute_tool(call, user, domain, config, trace, seen)
+                    name = call["function"]["name"]
+                    call["function"]["arguments"] = encode(arguments)
+                    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name):
+                        call["function"]["name"] = "invalid_tool"
+                    results.append(result)
+                    if name == "propose_ticket" and "proposal" in result:
+                        proposal = result
+                tool_turns.append(({"role": "assistant", "content": None, "tool_calls": calls}, results))
         raise RuntimeError("Agent stopped: LLM-call budget exceeded")
-    except Exception as exc:
-        trace.append(
-            {
-                "type": "error",
-                "error_type": type(exc).__name__,
-                "message": str(exc)[:500],
-                "llm_calls": llm_calls,
-                "tool_calls": tool_calls,
-            }
-        )
-        raise
     finally:
         await domain.close()
-        await client.close()
-
-
-def _trim_messages(messages: list[dict], maximum: int) -> list[dict]:
-    if sum(len(item.get("content") or "") for item in messages) <= maximum:
-        return messages
-    system_content = messages[0].get("content") or ""
-    if len(system_content) >= maximum:
-        return [{"role": "system", "content": system_content[:maximum]}]
-    budget = maximum - len(system_content)
-    recent = []
-    for item in reversed(messages[1:]):
-        content = item.get("content") or ""
-        if len(content) > budget:
-            if budget:
-                recent.append({**item, "content": content[:budget]})
-            break
-        recent.append(item)
-        budget -= len(content)
-    recent = list(reversed(recent))
-    while recent and recent[0].get("role") == "tool":
-        recent.pop(0)
-    if recent and recent[0].get("role") == "assistant" and recent[0].get("tool_calls"):
-        expected = {item["id"] for item in recent[0]["tool_calls"]}
-        observed = {item.get("tool_call_id") for item in recent[1:] if item.get("role") == "tool"}
-        if not expected.issubset(observed):
-            while recent and recent[0].get("role") in {"assistant", "tool"}:
-                recent.pop(0)
-    return [messages[0], *recent]
 
 
 def format_events(text: str, chunk_size: int = 36) -> list[str]:

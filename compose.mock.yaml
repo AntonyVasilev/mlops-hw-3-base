@@ -1,0 +1,6 @@
+services:
+  mock-llm:
+    image: ${NIMBUS_APP_IMAGE:-nimbusdesk-app:local}
+    command: ["python", "-m", "uvicorn", "tools.mock_llm:app", "--host", "0.0.0.0", "--port", "8090"]
+    ports:
+      - "127.0.0.1:${MOCK_HOST_PORT:-18090}:8090"

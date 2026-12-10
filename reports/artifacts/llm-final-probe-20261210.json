@@ -1,0 +1,14 @@
+{
+  "model": "google/gemma-4-31b-it:free",
+  "checked_utc": "2026-12-10T18:46:47.385336+00:00",
+  "endpoint": "chat/completions",
+  "http_status": 429,
+  "error_code": 429,
+  "message": "Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day: https://openrouter.ai/settings/credits?utm_source=api&utm_campaign=free_daily_limit",
+  "retry_after": null,
+  "rate_limit": {
+    "X-RateLimit-Limit": "50",
+    "X-RateLimit-Remaining": "0",
+    "X-RateLimit-Reset": "1796947200000"
+  }
+}

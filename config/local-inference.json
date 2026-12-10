@@ -1,0 +1,16 @@
+{
+  "llama_build": "b13146",
+  "llama_commit": "ade310008",
+  "archive": "llama-b13146-bin-ubuntu-x64.tar.gz",
+  "archive_sha256": "804a500dba2cd0096970128fa826a8ba9b60c614ec190407d6ca520183aa9dda",
+  "weights_repository": "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+  "weights_revision": "91cad51170dc346986eccefdc2dd33a9da36ead9",
+  "weights_file": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+  "weights_sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+  "model_alias": "qwen2.5-1.5b-instruct-q4_k_m",
+  "context_total_tokens": 32768,
+  "parallel": 8,
+  "threads": 8,
+  "gpu_layers": 0,
+  "port": 18092
+}

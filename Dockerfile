@@ -18,4 +18,4 @@ COPY reports ./reports
 ENV PATH="/app/.venv/bin:$PATH"
 
 EXPOSE 8080 8081
-CMD ["sh", "-c", "python -m nimbusdesk.bootstrap && python -m uvicorn nimbusdesk.api:app --host 0.0.0.0 --port 8080 --workers 1"]
+CMD ["sh", "-c", "python -m nimbusdesk.bootstrap && exec python -m uvicorn nimbusdesk.api:app --host 0.0.0.0 --port 8080 --workers 1"]

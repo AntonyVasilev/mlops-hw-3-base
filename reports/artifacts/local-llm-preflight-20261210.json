@@ -1,0 +1,13 @@
+{
+  "http_status": 200,
+  "model": "qwen3-4b-instruct-2507-q4_k_m",
+  "usage": {
+    "completion_tokens": 16,
+    "prompt_tokens": 142,
+    "total_tokens": 158,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "tool_protocol": "get_account"
+}

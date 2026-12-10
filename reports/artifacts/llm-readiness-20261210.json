@@ -1,0 +1,19 @@
+{
+  "date_local": "2026-12-10",
+  "model": "google/gemma-4-31b-it:free",
+  "backend": "provider",
+  "network": "host",
+  "catalog": "listed",
+  "catalog_source": "https://openrouter.ai/api/v1/models",
+  "pricing_per_token_usd": {
+    "prompt": "0",
+    "completion": "0"
+  },
+  "context_length": 262144,
+  "generation_probe": {
+    "max_tokens": 8,
+    "stream": false,
+    "status": "quota_exhausted",
+    "http_status": 429
+  }
+}

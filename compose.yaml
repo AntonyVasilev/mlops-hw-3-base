@@ -28,7 +28,7 @@ services:
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
     ports:
-      - "127.0.0.1:16687:16686"
+      - "127.0.0.1:${JAEGER_HOST_PORT:-16687}:16686"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:14269/"]
       interval: 10s
@@ -36,15 +36,17 @@ services:
       retries: 10
 
   domain-api:
+    image: ${NIMBUS_APP_IMAGE:-nimbusdesk-app:local}
     build: .
-    env_file: .env
+    env_file: ${NIMBUS_ENV_FILE:-.env}
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-nimbus}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-nimbus}
+      NIMBUS_EXPERIMENT: ${NIMBUS_EXPERIMENT:-false}
       SIMULATE_LOST_WRITE_ONCE: ${SIMULATE_LOST_WRITE_ONCE:-false}
-      ENABLE_TEST_FAULTS: ${ENABLE_TEST_FAULTS:-true}
+      ENABLE_TEST_FAULTS: ${ENABLE_TEST_FAULTS:-false}
     command: ["python", "-m", "uvicorn", "nimbusdesk.domain:app", "--host", "0.0.0.0", "--port", "8081", "--workers", "1"]
     ports:
-      - "127.0.0.1:8081:8081"
+      - "127.0.0.1:${DOMAIN_HOST_PORT:-8081}:8081"
     depends_on:
       postgres:
         condition: service_healthy
@@ -55,23 +57,27 @@ services:
       retries: 20
 
   agent:
+    image: ${NIMBUS_APP_IMAGE:-nimbusdesk-app:local}
     build: .
-    env_file: .env
+    env_file: ${NIMBUS_ENV_FILE:-.env}
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-nimbus}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-nimbus}
       QDRANT_URL: http://qdrant:6333
       DOMAIN_API_URL: http://domain-api:8081
       OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
+      NIMBUS_EXPERIMENT: ${NIMBUS_EXPERIMENT:-false}
+      LLM_BACKEND: ${LLM_BACKEND:-provider}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://openrouter.ai/api/v1}
       AGENT_CONFIG: ${AGENT_CONFIG:-baseline}
       FASTEMBED_CACHE_PATH: /tmp/fastembed_cache
       EMBEDDINGS_OFFLINE: "true"
       SIMULATE_LLM_MODE: ${SIMULATE_LLM_MODE:-off}
-      ENABLE_TEST_FAULTS: ${ENABLE_TEST_FAULTS:-true}
+      ENABLE_TEST_FAULTS: ${ENABLE_TEST_FAULTS:-false}
     volumes:
       - ${FASTEMBED_CACHE_DIR:-/tmp/fastembed_cache}:/tmp/fastembed_cache
-      - ./reports:/app/reports
+      - ${NIMBUS_REPORTS_DIR:-./reports}:/app/reports
     ports:
-      - "127.0.0.1:8088:8080"
+      - "127.0.0.1:${AGENT_HOST_PORT:-8088}:8080"
     depends_on:
       postgres:
         condition: service_healthy

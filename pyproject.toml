@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "RAG support agent with durable memory, tools, and evaluation harness"
 requires-python = ">=3.13"
 dependencies = [
+    "anyio==4.16.0",
     "fastapi==0.115.12",
     "uvicorn[standard]==0.34.2",
     "httpx==0.28.1",
@@ -28,6 +29,7 @@ dev = [
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+markers = ["integration: tests using isolated PostgreSQL and Qdrant"]
 pythonpath = ["."]
 
 [tool.ruff]

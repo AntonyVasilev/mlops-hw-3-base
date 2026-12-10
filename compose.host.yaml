@@ -1,0 +1,26 @@
+# Linux fallback for environments where the bridge has no route to the provider.
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${PG_HOST_PORT:-15432}:5432"
+  qdrant:
+    ports:
+      - "127.0.0.1:${QDRANT_HOST_PORT:-16333}:6333"
+  jaeger:
+    ports:
+      - "127.0.0.1:${OTLP_HOST_PORT:-14317}:4317"
+  domain-api:
+    build:
+      network: host
+  agent:
+    build:
+      network: host
+    network_mode: host
+    ports: !reset []
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-nimbus}:${POSTGRES_PASSWORD}@127.0.0.1:${PG_HOST_PORT:-15432}/${POSTGRES_DB:-nimbus}
+      QDRANT_URL: http://127.0.0.1:${QDRANT_HOST_PORT:-16333}
+      DOMAIN_API_URL: http://127.0.0.1:${DOMAIN_HOST_PORT:-8081}
+      JAEGER_QUERY_URL: http://127.0.0.1:${JAEGER_HOST_PORT:-16687}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://127.0.0.1:${OTLP_HOST_PORT:-14317}
+    command: ["sh", "-c", "python -m nimbusdesk.bootstrap && exec python -m uvicorn nimbusdesk.api:app --host 127.0.0.1 --port ${AGENT_HOST_PORT:-8088} --workers 1"]

@@ -1,0 +1,22 @@
+{
+  "model": "qwen2.5-1.5b-instruct-q4_k_m",
+  "backend": "llama.cpp b13146 CPU",
+  "tool_choice": "required",
+  "checks": [
+    {
+      "prompt": "Call the get_account function. Return the function call only.",
+      "http_status": 200,
+      "finish_reason": "tool_calls",
+      "tool": "get_account",
+      "completion_tokens": 16
+    },
+    {
+      "prompt": "Проверь реальный тариф моей организации.",
+      "http_status": 200,
+      "finish_reason": "length",
+      "tool": null,
+      "completion_tokens": 120,
+      "note": "The model returned text in English and did not invoke the tool."
+    }
+  ]
+}

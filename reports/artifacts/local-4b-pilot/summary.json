@@ -1,0 +1,24 @@
+{
+  "pinned_inference": "../local-4b-pilot-parameters.json",
+  "scope": "capacity pilot; excluded from paired evaluation",
+  "runs": [
+    {
+      "attempts": "attempts-local-local-baseline-v1-b6c497dbc6ed.jsonl",
+      "scenarios_recorded": 7,
+      "automatic_passes": 1,
+      "timeouts_or_limits": 2
+    },
+    {
+      "attempts": "attempts-local-local-candidate-v1-452a591c3c63.jsonl",
+      "scenarios_recorded": 7,
+      "automatic_passes": 1,
+      "timeouts_or_limits": 2
+    }
+  ],
+  "vulkan_preflight": {
+    "requested_max_tokens": 120,
+    "client_timeout_seconds": 45,
+    "observed_generation_tps_approx": 2.77,
+    "result": "ReadTimeout"
+  }
+}

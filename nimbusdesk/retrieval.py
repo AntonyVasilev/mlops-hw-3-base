@@ -7,6 +7,7 @@ from functools import lru_cache
 from qdrant_client import QdrantClient, models
 
 from nimbusdesk.embeddings import passage_vectors, query_vector
+from nimbusdesk.intent import REFERENCE
 from nimbusdesk.retrieval_constants import EMBEDDING_SIZE
 from nimbusdesk.settings import KNOWLEDGE_PATH, QDRANT_URL
 
@@ -64,6 +65,8 @@ class KnowledgeIndex:
                             "index_version": self.index_version,
                             "text": chunk,
                             "title": doc["title"],
+                            "source_kind": doc.get("source_kind", "manual"),
+                            "references": [match.upper() for match in REFERENCE.findall(chunk)],
                         },
                     )
                 )
@@ -128,6 +131,11 @@ class KnowledgeIndex:
                 ),
             ],
         )
+        references = [match.upper() for match in REFERENCE.findall(query)]
+        if references:
+            user_filter.must.append(models.FieldCondition(
+                key="references", match=models.MatchAny(any=references),
+            ))
         results = self.client.search(
             collection_name=COLLECTION,
             query_vector=query_vector(query),
@@ -149,6 +157,8 @@ class KnowledgeIndex:
                     "version": payload["version"],
                     "chunk_id": payload["chunk_id"],
                     "title": payload["title"],
+                    "scope": payload["scope"],
+                    "source_kind": payload.get("source_kind", "manual"),
                     "text": text,
                     "score": round(score, 6),
                     "vector_score": round(float(hit.score), 6),

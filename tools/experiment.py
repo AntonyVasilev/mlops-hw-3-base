@@ -164,7 +164,7 @@ def artifact_header(stack):
         "git_head": revision.stdout.strip() or None,
         "worktree_dirty": bool(status.stdout.strip()) if status.returncode == 0 else None,
         "protocol_sha256": file_digest(
-            ROOT / "reports" / ("LOCAL_EXPERIMENT.md" if stack.backend == "local" else "EXPERIMENT.md")
+            ROOT / "reports" / ("FINAL_PROTOCOL.md" if stack.backend == "local" else "EXPERIMENT.md")
         ),
         "runtime": stack.manifest,
         "provider_catalog": stack.pricing,
@@ -183,7 +183,7 @@ async def dry_run(stack):
     token = token_for("alice", stack.tokens)
     cases = (
         ("ordinary", "Проверка простого ответа", None),
-        ("tools", "Проверь тариф и статус сервиса", None),
+        ("tools", "Проверь тариф и текущий статус загрузки файлов", None),
         ("recovery", "dry-run recovery", None),
         ("cancelled", "Проверка клиентской отмены", "cancel_stream"),
     )

@@ -1,3 +1,4 @@
+import json
 import os
 import re
 
@@ -28,7 +29,7 @@ def scrub(value):
     return value
 
 
-def context_snapshot(messages):
+def context_snapshot(messages, *, evidence_only=False):
     if experimental():
         return scrub(messages)
     snapshot = []
@@ -36,14 +37,16 @@ def context_snapshot(messages):
         role = message["role"]
         content = message.get("content") or ""
         item = {"role": role, "content_chars": len(content)}
+        if evidence_only and message is messages[-1]:
+            evidence = json.loads(content)["evidence"]
+            item["evidence_sources"] = [value["source"] for value in evidence if "source" in value]
+            item["evidence_tools"] = [value["api"] for value in evidence if "api" in value]
         if role == "assistant" and "tool_calls" in message:
             item["tool_calls"] = [
                 {"id": call["id"], "name": call["function"]["name"]}
                 for call in message["tool_calls"]
             ]
         if role == "tool":
-            import json
-
             result = json.loads(content)
             item["tool_call_id"] = message["tool_call_id"]
             item["keys"] = sorted(result)

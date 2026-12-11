@@ -1,0 +1,26 @@
+{
+  "code_sha256": "cdc2963dfa60c1065719f5d41bc12630b9a0a318821c2d06fbd328d21eb31c8d",
+  "tests": {
+    "command": "make test (dedicated PostgreSQL and Qdrant)",
+    "passed": 30,
+    "failed": 0,
+    "provider_calls": 0
+  },
+  "clean_deployment": {
+    "profile": "NETWORK=host",
+    "llm": "not_configured",
+    "commands": [
+      "make up",
+      "make health",
+      "make seed",
+      "make down",
+      "make clean"
+    ],
+    "checks": {
+      "all_dependencies_healthy": true,
+      "knowledge_chunks": 27,
+      "dedicated_volumes_removed_after_cleanup": true
+    }
+  },
+  "release_check_run_id": "350b21c7ba2a"
+}

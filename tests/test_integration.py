@@ -126,6 +126,8 @@ async def stack(monkeypatch):
         conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
 
     monkeypatch.setattr(db, "DATABASE_URL", make_conninfo(pg_url, options=f"-c search_path={schema}"))
+    with db.connection() as conn:
+        assert conn.execute("SELECT current_schema() AS name").fetchone()["name"] == schema
     monkeypatch.setattr(retrieval, "QDRANT_URL", qdrant_url)
     monkeypatch.setattr(retrieval, "COLLECTION", knowledge_collection)
     monkeypatch.setattr(memory, "QDRANT_URL", qdrant_url)
@@ -143,6 +145,7 @@ async def stack(monkeypatch):
     monkeypatch.setenv("SIMULATE_LLM_MODE", "off")
 
     config = load_config()
+    config["evidence_routing"] = False
     monkeypatch.setattr(api, "load_config", lambda _: config.copy())
     identities = json.loads((ROOT / "data/service_state.json").read_text())["identities"]
     monkeypatch.setattr(api, "AUTH_TOKENS", {f"local-{row['user_id']}": row for row in identities})
@@ -310,6 +313,46 @@ async def test_domain_idempotency_is_atomic_and_owner_bound(stack):
         assert conn.execute(
             "SELECT count(*) AS n FROM tickets WHERE idempotency_key=%s", ("concurrent-key",),
         ).fetchone()["n"] == 1
+
+
+async def test_grounded_routing_revokes_old_draft_and_replays_committed_confirmation(stack):
+    stack.config["evidence_routing"] = True
+    old = _event(await _chat(stack.client, "Оформи заявку в поддержку: поиск не видит папку"),
+                 "confirmation")
+    assert old["proposal"]["service_id"] == "search"
+    response = await _chat(stack.client, "Поправь описание: сбой на клиенте для Linux")
+    replacement = _event(response, "confirmation")
+    assert replacement["proposal_id"] != old["proposal_id"]
+    assert "клиенте для Linux" in replacement["proposal"]["description"]
+    assert (await _confirm(stack.client, old)).status_code == 409
+
+    url = f"/v1/proposals/{replacement['proposal_id']}/confirm"
+    body = {"confirmation_token": replacement["confirmation_token"]}
+    first = await stack.client.post(
+        url, json=body, headers={**_headers(), "X-Test-Fault": "confirmation_response_lost"},
+    )
+    assert first.status_code == 503
+    replay = await _confirm(stack.client, replacement)
+    assert replay.status_code == 200 and replay.json()["replayed"]
+    trace = await _trace(stack.client, response)
+    assert [(event["status"], event["ticket_id"]) for event in trace["trace"]
+            if event["type"] == "ticket_confirmation"] == [
+        ("response_lost", replay.json()["ticket_id"]), ("replayed", replay.json()["ticket_id"]),
+    ]
+
+
+async def test_grounded_memory_returns_verified_fact_without_generation(stack):
+    stack.config["evidence_routing"] = True
+    fact = "Для пошаговых инструкций использую Linux."
+    saved = await stack.client.post("/v1/memories", json={"text": fact}, headers=_headers())
+    assert saved.status_code == 201
+    frames = await _chat(stack.client, "Какую ОС я просил для инструкций?", conversation="recall")
+    answer = "".join(payload["text"] for event, payload in frames if event == "token")
+    assert answer == f"Ваша сохранённая запись: {fact}"
+    trace = await _trace(stack.client, frames)
+    assert any(event["type"] == "memory" and event["results"][0]["memory_id"] == saved.json()["memory_id"]
+               for event in trace["trace"])
+    assert not stack.model.requests
 
 
 async def test_memory_revision_excludes_stale_index_and_old_history(stack, monkeypatch):

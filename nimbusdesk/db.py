@@ -3,6 +3,7 @@ import time
 from contextlib import contextmanager
 
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
 from nimbusdesk.proposals import payload_fingerprint
@@ -95,7 +96,11 @@ ON CONFLICT DO NOTHING;
 
 @contextmanager
 def connection():
-    with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=5) as conn:
+    options = conninfo_to_dict(DATABASE_URL).get("options", "")
+    with psycopg.connect(
+        DATABASE_URL, row_factory=dict_row, connect_timeout=5,
+        options=f"{options} -c statement_timeout=5000 -c lock_timeout=3000".strip(),
+    ) as conn:
         yield conn
 
 
@@ -181,6 +186,28 @@ def finish_run(request_id, status, trace):
                WHERE request_id=%s AND status='running'""",
             (status, json_value(stored_trace(trace)), request_id),
         )
+
+
+def append_trace(request_id, event):
+    with connection() as conn:
+        conn.execute("UPDATE request_runs SET trace=trace || %s::jsonb WHERE request_id=%s",
+                     (json_value(stored_trace([event])), request_id))
+
+
+def revoke_pending_proposal(conversation_id: str, user: dict) -> dict | None:
+    owner = (user["user_id"], user["tenant_id"])
+    with connection() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))", owner)
+        row = conn.execute(
+            """SELECT p.proposal_id,p.payload FROM proposals p JOIN request_runs r USING(request_id)
+               WHERE r.conversation_id=%s AND p.user_id=%s AND p.tenant_id=%s
+                 AND p.status='pending' ORDER BY p.created_at DESC LIMIT 1 FOR UPDATE OF p""",
+            (conversation_id, *owner),
+        ).fetchone()
+        if row:
+            conn.execute("UPDATE proposals SET status='superseded' WHERE proposal_id=%s",
+                         (row["proposal_id"],))
+        return row["payload"] if row else None
 
 
 def complete_run(

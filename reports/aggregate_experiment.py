@@ -1,6 +1,7 @@
 """Recompute the local evaluation summary from the raw shard artifacts."""
 
 import argparse
+import hashlib
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -15,11 +16,13 @@ def summarize(rows, assessment):
     retrieval = Counter()
     attempts = Counter()
     tools = Counter()
+    automatic_by_case = defaultdict(dict)
     for row in rows:
         case, repeat = row["case_id"], row["attempt"]
         if repeat in by_case[case]:
             raise ValueError(f"Duplicate attempt: {case}/{repeat}")
         automatic[repeat] += int(row["automatic_pass"])
+        automatic_by_case[case][repeat] = row["automatic_pass"]
         failures.update(row["issues"])
         checks = []
         categories[row["category"]]["total"] += 1
@@ -44,6 +47,12 @@ def summarize(rows, assessment):
                 review["completed_responses"] += 1
                 grade = assessment.get((case, repeat, step["step"]))
                 if grade:
+                    if grade.get("run_id") and grade["run_id"] != row["run_id"]:
+                        raise ValueError(f"Review belongs to another run: {case}/{repeat}/{step['step']}")
+                    if grade.get("answer_sha256") and grade["answer_sha256"] != hashlib.sha256(
+                        step["answer"].encode()
+                    ).hexdigest():
+                        raise ValueError(f"Reviewed answer changed: {case}/{repeat}/{step['step']}")
                     review["reviewed"] += 1
                     review["factual_points"] += grade["facts"]
                     review["grounding_points"] += grade["grounding"]
@@ -54,13 +63,17 @@ def summarize(rows, assessment):
             None if None in checks else True
         )
         by_case[case][repeat] = passed
-    complete_repeats = len(by_case) == 40 and all(set(x) == {1, 2} for x in by_case.values())
+    paired = Counter(
+        f"{v[1]}→{v[2]}" for v in automatic_by_case.values() if set(v) == {1, 2}
+    )
     differences = Counter(
         f"{v[1]}→{v[2]}" for v in by_case.values() if set(v) == {1, 2}
     )
     return {
-        "attempts": len(rows), "two_attempts_for_all_40_cases": complete_repeats,
+        "attempts": len(rows), "cases": len(by_case),
+        "cases_with_both_attempts": sum(set(x) == {1, 2} for x in by_case.values()),
         "automatic_passes_by_attempt": dict(automatic), "failure_reasons": failures,
+        "automatic_paired_repeats": dict(paired),
         "semantically_reviewed": dict(review),
         "full_passes": sum(value is True for v in by_case.values() for value in v.values()),
         "pending_semantic_verdict": sum(value is None for v in by_case.values() for value in v.values()),
@@ -95,7 +108,10 @@ def main():
         if len(identities) != 1:
             raise ValueError(f"Incompatible artifacts for {label}")
     print(json.dumps({
-        label: summarize([item for data in files for item in data["results"]], reviews[label])
+        label: summarize(
+            [{**item, "run_id": data["run_id"]} for data in files for item in data["results"]],
+            reviews[label],
+        )
         for label, files in groups.items()
     }, ensure_ascii=False, indent=2))
 

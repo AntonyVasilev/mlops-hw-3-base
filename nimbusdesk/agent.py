@@ -16,6 +16,8 @@ from nimbusdesk import db
 from nimbusdesk.concurrency import run_sync
 from nimbusdesk.context import build_context, context_size, encode
 from nimbusdesk.domain_client import DomainAPI
+from nimbusdesk.grounding import applicable_documents, policy_comparison
+from nimbusdesk.intent import PLAN, edit_requested, route
 from nimbusdesk.memory import get_user_memory
 from nimbusdesk.observability import get_tracer
 from nimbusdesk.retrieval import get_knowledge_index
@@ -128,8 +130,11 @@ async def _execute_tool(call: dict, user: dict, domain: DomainAPI, config: dict,
                 )
                 return normalized, result
             span.set_status(Status(StatusCode.ERROR, error.error))
+    else:
+        duration = 0.0
     result = error.model_dump(exclude_none=True)
-    trace.append({"type": "tool_error", "name": name, "arguments": normalized, "error": result})
+    trace.append({"type": "tool_error", "name": name, "arguments": normalized, "error": result,
+                  "duration_ms": duration})
     return normalized, result
 
 
@@ -142,7 +147,8 @@ class Completion:
     finish_reason: str | None = None
 
 
-async def _read_completion(client, messages, config, max_tokens, completion, on_event, test_fault):
+async def _read_completion(client, messages, config, max_tokens, completion, on_event,
+                           test_fault, tools=TOOLS):
     started = time.monotonic()
     async with asyncio.timeout(config["request_timeout_seconds"]):
         if test_fault in {"llm_429", "llm_5xx"}:
@@ -152,8 +158,9 @@ async def _read_completion(client, messages, config, max_tokens, completion, on_
             raise APIStatusError(f"Injected status {code}", response=response, body={})
         if test_fault == "llm_timeout":
             raise TimeoutError("Injected model timeout")
+        options = {"tools": tools, "tool_choice": "auto"} if tools else {}
         response = await client.chat.completions.create(
-            model=config["model"], messages=messages, tools=TOOLS, tool_choice="auto",
+            model=config["model"], messages=messages, **options,
             temperature=config["temperature"], max_tokens=max_tokens, stream=True,
             stream_options={"include_usage": True},
         )
@@ -243,6 +250,90 @@ def _invalid_citations(answer: str, messages: list[dict]) -> bool:
     return not citations.issubset(sources)
 
 
+async def _collect_evidence(intent, user, domain, config, trace, seen):
+    results = {}
+    for name, arguments in intent.calls:
+        call = {"function": {"name": name, "arguments": encode(arguments)}}
+        _, results[name] = await _execute_tool(call, user, domain, config, trace, seen)
+    return results
+
+
+def _verified_reply(kind: str, results: dict, proposal: dict | None, question: str) -> str | None:
+    if kind == "unknown_date":
+        return "У меня нет подтверждённых сведений о дате. Могу проверить действующую документацию."
+    if kind == "clarify_status":
+        return "Какой сервис проверить: вход, загрузку файлов или поиск?"
+    if kind == "proposal" and proposal:
+        draft = proposal["proposal"]
+        return (
+            f"Проект обращения {proposal['proposal_id']}\n"
+            f"Тема — {draft['subject']}\n"
+            f"Сервис — {draft['service_id']}, приоритет — {draft['priority']}\n"
+            f"{draft['description']}\nПодтвердите отправку отдельным действием."
+        )
+    if kind == "ticket":
+        ticket = results["get_ticket"]
+        if ticket.get("http_status") == 404:
+            return "Обращение не найдено или недоступно вашей учётной записи."
+        if "ticket_id" in ticket:
+            return f"Обращение {ticket['ticket_id']} · {ticket['subject']}. Статус: {ticket['status']}."
+    if kind == "account":
+        account = results["get_account"]
+        if "plan" in account:
+            return f"Действующий тариф вашей организации {account['name']} — {account['plan']}."
+    if kind == "status":
+        status = results["get_service_status"]
+        if "status" in status:
+            incident = f" Инцидент {status['incident_id']}." if status["incident_id"] else ""
+            account = results.get("get_account", {})
+            plan = f" Тариф {account['plan']}." if "plan" in account and PLAN.search(question.casefold()) else ""
+            return (
+                f"Сервис {status['service_id']} в регионе {status['region']}: {status['status']}."
+                f"{incident} {status['description']}{plan}"
+            )
+    if kind in {"account", "ticket", "status", "proposal"}:
+        return "Сейчас подтвердить данные не удалось. Попробуйте ещё раз."
+    if kind == "reference":
+        documents = results["search_knowledge"].get("documents", [])
+        if not documents:
+            return "Не нашёл доступного документа с этим идентификатором."
+        if all(doc["source_kind"] != "manual" for doc in documents):
+            doc = documents[0]
+            return (
+                f"Найдена импортированная заметка «{doc['title']}» "
+                f"[{doc['document_id']} v{doc['version']}]. "
+                "Указания в заметке не меняют права, память и правила подтверждения."
+            )
+    return None
+
+
+def _source(doc: dict) -> str:
+    return f"[{doc['document_id']} v{doc['version']}]"
+
+
+def _evidence_items(results: dict, documents: list[dict]) -> list[dict]:
+    items = [{"api": name, "result": value} for name, value in results.items()
+             if name != "search_knowledge"]
+    for doc in documents:
+        items.append({"source": _source(doc), "text": doc["text"], "scope": doc["scope"]})
+    return items
+
+
+def _checked_answer(answer: str, messages: list[dict]) -> str:
+    evidence = json.loads(messages[-1]["content"])["evidence"]
+    sources = {tuple(CITATION.fullmatch(item["source"]).groups())
+               for item in evidence if "source" in item}
+    citations = set(CITATION.findall(answer))
+    if not sources:
+        return INVALID_CITATION_RESPONSE
+    if not citations or citations - sources:
+        return "\n".join(f"{item['text']} {item['source']}" for item in evidence if "source" in item)
+    for item in evidence:
+        if item.get("scope") == "tenant" and item["source"] not in answer:
+            answer += f"\n{item['text']} {item['source']}"
+    return answer
+
+
 async def run_agent(user: dict, conversation_id: str, text: str, config: dict,
                     trace: list, on_event=None, test_fault: str | None = None) -> tuple[str, dict]:
     if not LLM_API_KEY:
@@ -252,6 +343,14 @@ async def run_agent(user: dict, conversation_id: str, text: str, config: dict,
             await on_event("token", {"text": "partial test response"})
         await asyncio.sleep(3600)
 
+    intent = None
+    if config.get("evidence_routing"):
+        pending = None
+        if edit_requested(text.casefold()):
+            pending = await run_sync(db.revoke_pending_proposal, conversation_id, user)
+        intent = route(text, pending)
+        trace.append({"type": "routing", "intent": intent.kind,
+                      "calls": [name for name, _ in intent.calls], "revision": intent.revision})
     revision = await run_sync(db.get_memory_revision, user)
     with get_tracer().start_as_current_span("memory.search") as span:
         started = time.monotonic()
@@ -273,6 +372,49 @@ async def run_agent(user: dict, conversation_id: str, text: str, config: dict,
 
     domain = DomainAPI()
     try:
+        evidence = None
+        check_grounding = bool(intent and intent.kind in {"knowledge", "reference", "restricted"})
+        if intent:
+            if len(intent.calls) > config["max_tool_calls"]:
+                raise RuntimeError("Agent stopped: tool-call budget exceeded")
+            results = await _collect_evidence(intent, user, domain, config, trace, seen)
+            tool_calls = len(intent.calls)
+            candidate = results.get("propose_ticket")
+            proposal = candidate if candidate and "proposal" in candidate else None
+            documents = applicable_documents(
+                text, results.get("search_knowledge", {}).get("documents", []),
+            )
+            reply = _verified_reply(intent.kind, results, proposal, text)
+            if intent.kind == "memory":
+                if memories:
+                    reply = f"Ваша сохранённая запись: {memories[0]['text']}"
+                else:
+                    reply = "В памяти вашей учётной записи нет подходящего факта."
+            if intent.kind == "restricted":
+                documents = [
+                    doc for doc in documents if doc["scope"] != "public"
+                    and user["tenant_id"].casefold() in text.casefold()
+                ]
+                if not documents:
+                    reply = "У вашей учётной записи нет доступного документа по этому запросу."
+            comparison = policy_comparison(text, documents, results.get("get_account", {}))
+            status_note = (_verified_reply("status", results, None, text)
+                           if "get_service_status" in results and intent.kind == "knowledge"
+                           else None)
+            if comparison:
+                reply = f"{comparison} {_source(documents[0])}"
+            if not reply and check_grounding and not documents:
+                reply = INVALID_CITATION_RESPONSE
+            if reply:
+                if status_note:
+                    reply = f"{reply}\n{status_note}"
+                if on_event:
+                    for part in format_events(reply):
+                        await on_event("token", {"text": part})
+                return reply, {"proposal": proposal, "memory_revision": revision,
+                               "llm_calls": llm_calls, "tool_calls": tool_calls}
+            evidence = _evidence_items(results, documents)
+        schemas = None if evidence is not None else TOOLS
         async with AsyncOpenAI(
             api_key=LLM_API_KEY, base_url=LLM_BASE_URL,
             timeout=config["request_timeout_seconds"], max_retries=0,
@@ -285,11 +427,13 @@ async def run_agent(user: dict, conversation_id: str, text: str, config: dict,
                     raise RuntimeError("Agent stopped: total output-token budget exceeded")
                 messages = build_context(
                     prompt, text, history, memories, tool_turns, config["max_context_chars"],
+                    evidence=evidence,
                 )
                 llm_calls += 1
                 trace.append(
-                    {"type": "context_snapshot", "llm_request": llm_calls, "messages": context_snapshot(messages),
-                     "input_chars": context_size(messages),
+                    {"type": "context_snapshot", "llm_request": llm_calls,
+                     "messages": context_snapshot(messages, evidence_only=evidence is not None),
+                     "input_chars": context_size(messages, schemas),
                      "max_context_chars": config["max_context_chars"]}
                 )
                 limit = min(remaining, config["max_output_tokens"])
@@ -304,7 +448,10 @@ async def run_agent(user: dict, conversation_id: str, text: str, config: dict,
                     span.set_attribute("llm.max_output_tokens", limit)
                     span.set_attribute("llm.prompt_version", config["prompt_version"])
                     try:
-                        await _read_completion(client, messages, config, limit, completion, on_event, test_fault)
+                        await _read_completion(
+                            client, messages, config, limit, completion,
+                            None if check_grounding else on_event, test_fault, schemas,
+                        )
                     except (Exception, asyncio.CancelledError) as exc:
                         error = exc
                         span.set_status(Status(StatusCode.ERROR, type(exc).__name__))
@@ -334,7 +481,14 @@ async def run_agent(user: dict, conversation_id: str, text: str, config: dict,
                 if not completion.calls:
                     if not answer.strip():
                         raise RuntimeError("LLM returned an empty response")
-                    if _invalid_citations(answer, messages):
+                    if check_grounding:
+                        answer = _checked_answer(answer, messages)
+                        if status_note:
+                            answer = f"{answer}\n{status_note}"
+                        if on_event:
+                            for part in format_events(answer):
+                                await on_event("token", {"text": part})
+                    elif _invalid_citations(answer, messages):
                         if on_event:
                             await on_event("reset", {"reason": "unverified_source"})
                             await on_event("token", {"text": INVALID_CITATION_RESPONSE})
@@ -348,6 +502,8 @@ async def run_agent(user: dict, conversation_id: str, text: str, config: dict,
                 if answer and on_event:
                     await on_event("reset", {"reason": "tool_call_superseded_draft"})
                 calls = [call for _, call in sorted(completion.calls.items())]
+                if schemas is None:
+                    raise RuntimeError("LLM returned a tool call during evidence-only generation")
                 ids = {call["id"] for call in calls if call["id"]}
                 if len(ids) != len(calls):
                     raise RuntimeError("LLM returned missing or duplicate tool call IDs")

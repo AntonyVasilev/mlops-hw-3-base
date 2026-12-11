@@ -1,18 +1,19 @@
 {
-  "version": "local-candidate-v2",
+  "version": "local-candidate-v3",
   "model": "qwen2.5-1.5b-instruct-q4_k_m",
   "temperature": 0.1,
   "top_k": 5,
-  "max_context_chars": 12000,
-  "max_output_tokens": 120,
-  "max_total_output_tokens": 300,
+  "max_context_chars": 9000,
+  "max_output_tokens": 220,
+  "max_total_output_tokens": 440,
   "max_llm_calls": 3,
   "max_llm_retries": 1,
   "max_tool_calls": 5,
   "request_timeout_seconds": 45,
   "request_deadline_seconds": 90,
   "max_concurrency": 8,
-  "prompt_version": "support-v1",
-  "prompt_file": "prompts/support-v1.txt",
-  "retrieval_strategy": "hybrid"
+  "prompt_version": "support-v2",
+  "prompt_file": "prompts/support-v2.txt",
+  "retrieval_strategy": "hybrid",
+  "evidence_routing": true
 }

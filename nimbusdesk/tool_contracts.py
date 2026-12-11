@@ -60,6 +60,8 @@ class KnowledgeChunk(ToolData):
     version: int
     chunk_id: int
     title: str
+    scope: Literal["public", "tenant", "operator"] = "public"
+    source_kind: str = "manual"
     text: str
     score: float
     vector_score: float

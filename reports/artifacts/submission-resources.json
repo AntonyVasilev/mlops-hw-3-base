@@ -1,0 +1,18 @@
+{
+  "sampled_utc": "2026-12-11T05:21:07.127967+00:00",
+  "model": "Qwen2.5-1.5B-Instruct Q4_K_M",
+  "llama_cpp": "b13146",
+  "cpu_model": "Intel(R) Core(TM) Ultra 7 155H",
+  "logical_cpus": 22,
+  "machine_ram_kib": 32452784,
+  "process_sample": {
+    "VmRSS": 3056808,
+    "VmHWM": 3056808,
+    "Threads": 34
+  },
+  "gpu_layers": 0,
+  "configured_slots": 8,
+  "inference_threads": 8,
+  "api_cost": null,
+  "cost_note": "Local inference. Electricity not metered."
+}

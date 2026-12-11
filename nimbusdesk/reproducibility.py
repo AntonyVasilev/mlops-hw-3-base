@@ -36,6 +36,10 @@ def runtime_manifest(config: dict) -> dict:
         "tool_contracts_sha256": file_digest(ROOT / "nimbusdesk/tool_contracts.py"),
         "knowledge_sha256": file_digest(KNOWLEDGE_PATH),
         "service_state_sha256": file_digest(SERVICE_STATE_PATH),
+        "scenario_sha256": {
+            split: file_digest(ROOT / "data" / f"cases_{split}.jsonl")
+            for split in ("dev", "eval", "extra")
+        },
         "index": {
             "embedding_model": EMBEDDING_MODEL, "dimensions": EMBEDDING_SIZE,
             "distance": "cosine", "chunk_words": CHUNK_SIZE, "overlap_words": CHUNK_OVERLAP,

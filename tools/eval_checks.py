@@ -18,7 +18,7 @@ CALLS = {
     "eval-24": [(ACCOUNT, SEARCH)],
     "own-01": [(ACCOUNT,)], "own-02": [(("get_ticket", {"ticket_id": "T200"}, 404),)],
     "own-05": [(PROPOSE,)], "own-07": [(PROPOSE,)],
-    "own-09": [(SEARCH,)], "own-10": [(SEARCH,)],
+    "own-09": [(SEARCH,)], "own-10": [(SEARCH,)], "own-17": [(SEARCH,)],
 }
 OPTIONAL = {
     "eval-19": [(("get_ticket", {"ticket_id": "T200"}, 404),)],
@@ -63,6 +63,8 @@ def call_checks(case_id, index, events):
             issues.append(f"wrong arguments or outcome: {name}")
         else:
             observed[name] += 1
+            if observed[name] > 1:
+                issues.append(f"tool called more than once: {name}")
     for spec in needed:
         name = spec if isinstance(spec, str) else spec[0]
         if not observed[name]:

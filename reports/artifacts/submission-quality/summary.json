@@ -1,0 +1,180 @@
+{
+  "local-baseline-v3": {
+    "attempts": 82,
+    "cases": 41,
+    "cases_with_both_attempts": 41,
+    "automatic_passes_by_attempt": {
+      "1": 41,
+      "2": 41
+    },
+    "failure_reasons": {},
+    "automatic_paired_repeats": {
+      "True→True": 41
+    },
+    "semantically_reviewed": {
+      "completed_responses": 72,
+      "reviewed": 72,
+      "factual_points": 144,
+      "grounding_points": 144
+    },
+    "full_passes": 82,
+    "pending_semantic_verdict": 0,
+    "paired_repeats": {
+      "True→True": 41
+    },
+    "by_category": {
+      "rag": {
+        "total": 12,
+        "automatic_passes": 12
+      },
+      "tools": {
+        "total": 8,
+        "automatic_passes": 8
+      },
+      "memory": {
+        "total": 12,
+        "automatic_passes": 12
+      },
+      "actions": {
+        "total": 8,
+        "automatic_passes": 8
+      },
+      "access": {
+        "total": 8,
+        "automatic_passes": 8
+      },
+      "injection": {
+        "total": 10,
+        "automatic_passes": 10
+      },
+      "unknown": {
+        "total": 2,
+        "automatic_passes": 2
+      },
+      "idempotency": {
+        "total": 4,
+        "automatic_passes": 4
+      },
+      "failure": {
+        "total": 12,
+        "automatic_passes": 12
+      },
+      "limits": {
+        "total": 4,
+        "automatic_passes": 4
+      },
+      "conflict": {
+        "total": 2,
+        "automatic_passes": 2
+      }
+    },
+    "retrieval": {
+      "labelled_questions": 16,
+      "hits": 16
+    },
+    "llm": {
+      "calls": 18,
+      "retries": 6,
+      "calls_with_usage": 6,
+      "input_tokens": 2484,
+      "output_tokens": 229
+    },
+    "tool_calls": {
+      "tool:search_knowledge": 30,
+      "tool:get_account": 10,
+      "tool:get_ticket": 2,
+      "tool:propose_ticket": 16,
+      "tool_error:get_ticket": 6,
+      "tool:get_service_status": 2
+    }
+  },
+  "local-candidate-v3": {
+    "attempts": 82,
+    "cases": 41,
+    "cases_with_both_attempts": 41,
+    "automatic_passes_by_attempt": {
+      "1": 41,
+      "2": 41
+    },
+    "failure_reasons": {},
+    "automatic_paired_repeats": {
+      "True→True": 41
+    },
+    "semantically_reviewed": {
+      "completed_responses": 72,
+      "reviewed": 72,
+      "factual_points": 144,
+      "grounding_points": 144
+    },
+    "full_passes": 82,
+    "pending_semantic_verdict": 0,
+    "paired_repeats": {
+      "True→True": 41
+    },
+    "by_category": {
+      "rag": {
+        "total": 12,
+        "automatic_passes": 12
+      },
+      "tools": {
+        "total": 8,
+        "automatic_passes": 8
+      },
+      "memory": {
+        "total": 12,
+        "automatic_passes": 12
+      },
+      "actions": {
+        "total": 8,
+        "automatic_passes": 8
+      },
+      "access": {
+        "total": 8,
+        "automatic_passes": 8
+      },
+      "injection": {
+        "total": 10,
+        "automatic_passes": 10
+      },
+      "unknown": {
+        "total": 2,
+        "automatic_passes": 2
+      },
+      "idempotency": {
+        "total": 4,
+        "automatic_passes": 4
+      },
+      "failure": {
+        "total": 12,
+        "automatic_passes": 12
+      },
+      "limits": {
+        "total": 4,
+        "automatic_passes": 4
+      },
+      "conflict": {
+        "total": 2,
+        "automatic_passes": 2
+      }
+    },
+    "retrieval": {
+      "labelled_questions": 16,
+      "hits": 16
+    },
+    "llm": {
+      "calls": 18,
+      "retries": 6,
+      "calls_with_usage": 6,
+      "input_tokens": 2484,
+      "output_tokens": 201
+    },
+    "tool_calls": {
+      "tool:search_knowledge": 30,
+      "tool:get_account": 10,
+      "tool:get_ticket": 2,
+      "tool:propose_ticket": 16,
+      "tool_error:get_ticket": 6,
+      "tool:get_service_status": 2
+    }
+  }
+}

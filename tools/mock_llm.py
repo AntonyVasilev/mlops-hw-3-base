@@ -30,7 +30,14 @@ async def completions(request: Request):
         if failures[last] == 1:
             return JSONResponse({"error": {"message": "Simulated transient error"}}, status_code=503)
     tools = []
-    if messages[-1]["role"] == "tool":
+    if not body.get("tools"):
+        evidence = json.loads(last)["evidence"]
+        source = next((item for item in evidence if "source" in item), None)
+        answer = (
+            f"Проверен документ {source['source']}." if source
+            else "Проверка завершена. Тестовые данные обработаны."
+        )
+    elif messages[-1]["role"] == "tool":
         result = json.loads(messages[-1]["content"])
         source = next((doc for doc in result.get("documents", [])
                        if doc["document_id"] == "upload_limits"), None)

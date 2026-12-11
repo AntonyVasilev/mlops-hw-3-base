@@ -42,15 +42,20 @@ def main():
         if ticket['user_id'] not in users or users[ticket['user_id']]['tenant_id']!=ticket['tenant_id']:
             raise ValueError('Invalid ticket owner')
     operations={'message','remember','update_memory','delete_memory','restart_application',
-                'confirm_proposal','repeat_confirmation','capture_proposal'}
-    tool_names={'search_knowledge','get_account','get_service_status','get_ticket','create_ticket'}
+                'confirm_proposal','repeat_confirmation','capture_proposal','cancel_stream',
+                'create_ticket_conflict','confirm_with_lost_client_response'}
+    tool_names={'search_knowledge','get_account','get_service_status','get_ticket','create_ticket',
+                'propose_ticket'}
     ids=set()
-    for split in ('dev','eval'):
+    for split in ('dev','eval','extra'):
         cases=read_jsonl(f'cases_{split}.jsonl')
-        if len(cases)!=24:
+        if split!='extra' and len(cases)!=24:
             raise ValueError(f'Expected 24 cases in {split}')
+        if split=='extra' and len(cases)<12:
+            raise ValueError('Expected at least 12 original scenarios')
+        prefix='own' if split=='extra' else split
         for case in cases:
-            if case['case_id'] in ids or not case['case_id'].startswith(split+'-'):
+            if case['case_id'] in ids or not case['case_id'].startswith(prefix+'-'):
                 raise ValueError('Invalid or duplicate case ID')
             ids.add(case['case_id'])
             if not case['steps']:
@@ -62,6 +67,8 @@ def main():
                     raise ValueError(f'Invalid step: {case["case_id"]}')
                 if not set(step.get('required_tools',[])) <= tool_names:
                     raise ValueError(f'Unknown tool: {case["case_id"]}')
+                if not set(step.get('required_retrieved_documents',[])) <= set(current):
+                    raise ValueError(f'Unknown required retrieved document: {case["case_id"]}')
                 for source in step.get('expected_sources',[]):
                     if source not in current:
                         raise ValueError(f'Unknown source: {source}')

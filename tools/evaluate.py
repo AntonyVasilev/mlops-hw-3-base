@@ -164,7 +164,8 @@ async def run_case(case, attempt, stack, client, domain, fixture_state, restart,
             elif operation == "capture_proposal":
                 proposals[(user, step["save_as"])] = proposals[(user, "latest")]
                 outcome["proposal_id"] = proposals[(user, step["save_as"])]["proposal_id"]
-            elif operation in {"confirm_proposal", "repeat_confirmation"}:
+            elif operation in {"confirm_proposal", "repeat_confirmation",
+                               "confirm_with_lost_client_response"}:
                 proposal = proposals[(user, step.get("proposal", "latest"))]
                 proposal_id = proposal["proposal_id"]
                 lost = case_id in {"eval-17", "own-07"} and operation == "confirm_proposal"
@@ -172,6 +173,24 @@ async def run_case(case, attempt, stack, client, domain, fixture_state, restart,
                 if lost:
                     (await domain.post("/_test/arm-lost-write", headers=domain_auth)).raise_for_status()
                 previous = confirmed.get(proposal_id)
+                if operation == "confirm_with_lost_client_response":
+                    response = await client.post(
+                        f"/v1/proposals/{proposal_id}/confirm",
+                        headers={**headers, "X-Test-Fault": "confirmation_response_lost"},
+                        json={"confirmation_token": proposal["confirmation_token"]},
+                    )
+                    require(response.status_code == 503 and
+                            response.json().get("detail") == "Simulated lost confirmation response",
+                            "client-facing confirmation response was not lost")
+                    snapshot = fixture_state(stack, "snapshot")
+                    committed = next((p for p in snapshot["proposals"]
+                                      if p["proposal_id"] == proposal_id and p["status"] == "created"),
+                                     None)
+                    require(bool(committed), "lost client response did not follow a commit")
+                    previous = committed["ticket_id"] if committed else None
+                    outcome["lost_client_response"] = response.status_code
+                    restart(stack)
+                    outcome["restarted"] = True
                 for _ in range(2 if operation == "repeat_confirmation" and previous is None else 1):
                     response = await client.post(f"/v1/proposals/{proposal_id}/confirm", headers=headers,
                                                  json={"confirmation_token": proposal["confirmation_token"]})

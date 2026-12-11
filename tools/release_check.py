@@ -10,7 +10,7 @@ from tools.chat_client import chat, fetch_trace, token_for
 
 REGRESSION_CASES = (
     "eval-15", "eval-16", "eval-17", "eval-18", "eval-20",
-    "own-03", "own-04", "own-06", "own-10", "own-16",
+    "own-03", "own-04", "own-05", "own-06", "own-10", "own-16",
 )
 
 
@@ -43,7 +43,7 @@ async def demonstrate_rollback(stack, compose, wait_ready, fixture_state):
             request = await chat(
                 client, token, conversation,
                 "Подготовь обращение: загрузка файла не завершается." if index == 0 else
-                "Проверь тариф и статус сервиса.",
+                "Проверь тариф и текущий статус загрузки файлов.",
                 f"{conversation}-{index}",
             )
             version = request["meta"].get("config_version")

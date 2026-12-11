@@ -209,12 +209,15 @@ class ChatStreamResponse(StreamingResponse):
 
 def _confirmation(row: dict, user: dict) -> dict:
     proposal_id = str(row["proposal_id"])
-    return {
+    result = {
         "proposal_id": proposal_id,
         "confirmation_token": confirmation_token(
             DOMAIN_API_TOKEN, proposal_id, user, row["payload_hash"],
         ),
     }
+    if "payload" in row:
+        result["proposal"] = row["payload"]
+    return result
 
 
 def _replay_confirmations(run: dict, user: dict) -> list[dict]:
@@ -224,7 +227,7 @@ def _replay_confirmations(run: dict, user: dict) -> list[dict]:
     ]
     with db.connection() as conn:
         rows = conn.execute(
-            """SELECT proposal_id,payload_hash FROM proposals
+            """SELECT proposal_id,payload_hash,payload FROM proposals
                WHERE user_id=%s AND tenant_id=%s AND status IN ('pending','confirmed','created')
                  AND (request_id=%s OR (request_id IS NULL AND proposal_id::text=ANY(%s)))""",
             (user["user_id"], user["tenant_id"], run["request_id"], legacy_ids),
@@ -302,7 +305,8 @@ async def chat_stream(
                     confirmation = None
                     if proposal:
                         confirmation = _confirmation(
-                            {**proposal, "payload_hash": payload_fingerprint(proposal["proposal"])},
+                            {"proposal_id": proposal["proposal_id"], "payload": proposal["proposal"],
+                             "payload_hash": payload_fingerprint(proposal["proposal"])},
                             user,
                         )
                         proposal["confirmation_hash"] = token_hash(confirmation["confirmation_token"])
@@ -367,7 +371,7 @@ async def chat_stream(
                     events.task_done()
                     break
                 name, data = event
-                if name == "token" and data.get("text") and first_text_at is None:
+                if name == "token" and data.get("text", "").strip() and first_text_at is None:
                     first_text_at = loop.time()
                     delivery.set_attribute("response.ttft_ms", (first_text_at - accepted) * 1000)
                 yield _event(name, data)
@@ -462,6 +466,8 @@ def clear_memories(user: dict = Depends(current_user)):
 
 def _authorize_proposal(proposal_id: uuid.UUID, token: str, user: dict) -> dict:
     with db.connection() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))",
+                     (user["user_id"], user["tenant_id"]))
         row = conn.execute(
             """SELECT * FROM proposals WHERE proposal_id=%s AND user_id=%s AND tenant_id=%s
                FOR UPDATE""",
@@ -500,18 +506,41 @@ async def confirm_proposal(
     proposal_id: uuid.UUID,
     body: ConfirmRequest,
     user: dict = Depends(current_user),
+    x_test_fault: Annotated[str | None, Header(alias="X-Test-Fault")] = None,
 ):
     row = await asyncio.to_thread(_authorize_proposal, proposal_id, body.confirmation_token, user)
+    started = asyncio.get_running_loop().time()
+    request_id = row["request_id"]
+
+    async def record(status, ticket_id=None):
+        if request_id:
+            await run_sync(db.append_trace, request_id, {
+                "type": "ticket_confirmation", "status": status, "proposal_id": str(proposal_id),
+                "ticket_id": ticket_id, "duration_ms": round(
+                    (asyncio.get_running_loop().time() - started) * 1000, 2),
+            })
+
     if row["status"] == "created":
+        await record("replayed", row["ticket_id"])
         return {"ticket_id": row["ticket_id"], "created": False, "replayed": True}
     domain = DomainAPI()
     try:
-        ticket = await domain.create_ticket(row["payload"], user, f"proposal:{proposal_id}")
-    except httpx.HTTPError as exc:
+        async with asyncio.timeout(12):
+            ticket = await domain.create_ticket(row["payload"], user, f"proposal:{proposal_id}")
+    except (httpx.HTTPError, TimeoutError) as exc:
+        await record("unavailable")
         raise HTTPException(status_code=503, detail="Ticket service unavailable") from exc
     finally:
         await domain.close()
     created = await asyncio.to_thread(_finish_proposal, proposal_id, ticket["ticket_id"])
+    lose_response = (
+        created and x_test_fault == "confirmation_response_lost"
+        and os.getenv("ENABLE_TEST_FAULTS", "").lower() == "true"
+    )
+    await record("response_lost" if lose_response else "created" if created else "replayed",
+                 ticket["ticket_id"])
+    if lose_response:
+        raise HTTPException(status_code=503, detail="Simulated lost confirmation response")
     return {"ticket_id": ticket["ticket_id"], "created": created, "replayed": not created}
 
 

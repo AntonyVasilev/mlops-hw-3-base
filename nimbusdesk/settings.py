@@ -21,11 +21,12 @@ RESULTS_DIR = Path(os.getenv("RESULTS_DIR", ROOT / "reports/results"))
 def load_config(path: Path = CONFIG_PATH) -> dict:
     config = json.loads(path.read_text(encoding="utf-8"))
     config.setdefault("max_llm_retries", 1)
+    config.setdefault("evidence_routing", False)
     required = {
         "version", "model", "temperature", "top_k", "max_context_chars",
         "max_output_tokens", "max_total_output_tokens", "max_llm_calls", "max_llm_retries", "max_tool_calls",
         "request_timeout_seconds", "request_deadline_seconds", "max_concurrency",
-        "prompt_version", "prompt_file", "retrieval_strategy",
+        "prompt_version", "prompt_file", "retrieval_strategy", "evidence_routing",
     }
     if set(config) != required:
         raise ValueError(f"Invalid config keys in {path}")
